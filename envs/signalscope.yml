@@ -19,6 +19,7 @@ dependencies:
   - bedtools=2.31.1
   - mosdepth=0.3.14
   - nanoplot=1.47.1
+  - plotly=6.9.0          # NanoPlot 1.47.1 needs plotly.figure_factory.create_2d_density, removed in plotly 7
   - pysam
   - pandas
   - numpy
