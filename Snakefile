@@ -287,6 +287,24 @@ if MODE not in ("panel", "wgs"):
     raise ValueError(f"[ERROR] Invalid mode '{MODE}'. Must be 'panel' or 'wgs'.")
 print(f"[INFO] Pipeline mode: {MODE}")
 
+
+def use_gpu(section):
+    """GPU or CPU for DeepVariant / Clair3 (config <section>.use_gpu: auto, true or false).
+    auto: CPU in panel mode, where a gene panel takes minutes on CPU, and GPU in WGS mode."""
+    v = str((config.get(section) or {}).get("use_gpu", "auto")).strip().lower()
+    if v == "auto":
+        return MODE == "wgs"
+    if v in ("true", "yes", "1"):
+        return True
+    if v in ("false", "no", "0"):
+        return False
+    raise ValueError(f"[ERROR] {section}.use_gpu must be auto, true or false, not '{v}'")
+
+
+DV_GPU = use_gpu("deepvariant")
+CLAIR3_GPU = use_gpu("clair3")
+print(f"[INFO] DeepVariant on {'GPU' if DV_GPU else 'CPU'}, Clair3 on {'GPU' if CLAIR3_GPU else 'CPU'}")
+
 # WGS-specific filtering overrides (fall back to panel defaults)
 _cf = config.get("clinical_filtering", {})
 _wgs_cf = _cf.get("wgs", {})
@@ -1444,7 +1462,10 @@ rule clair3_call:
         outdir     = os.path.join(
             config["samples_root"], "{sample}", "variants", "small_variants", "clair3"
         ),
-        existing_vcf = config.get("existing_clair3_vcf", "")
+        existing_vcf = config.get("existing_clair3_vcf", ""),
+        nv           = "--nv" if CLAIR3_GPU else "",
+        gpu_flag     = "--use_gpu" if CLAIR3_GPU else "",
+        device       = "GPU" if CLAIR3_GPU else "CPU"
     log:
         out = os.path.join(config["samples_root"], "{sample}", "logs", "clair3.stdout.log"),
         err = os.path.join(config["samples_root"], "{sample}", "logs", "clair3.stderr.log")
@@ -1463,6 +1484,7 @@ rule clair3_call:
         MODEL_NAME=$(awk '/^model: /{{print $2; exit}}' {input.model_check})
         [ -n "$MODEL_NAME" ] || {{ echo "[ERROR] no model in {input.model_check}" >> {log.err}; exit 1; }}
         echo "  model  : $MODEL_NAME" >> {log.out}
+        echo "  device : {params.device} (clair3.use_gpu)" >> {log.out}
 
         # VCF mode: symlink existing VCF
         if [ -n "{params.existing_vcf}" ]; then
@@ -1487,7 +1509,7 @@ rule clair3_call:
             BED_FLAG="--bed_fn=$ABS_BED"
         fi
         apptainer exec \
-            --nv \
+            {params.nv} \
             --no-home \
             --cleanenv \
             --home /tmp \
@@ -1505,7 +1527,7 @@ rule clair3_call:
                 --model_path=$ABS_MODEL \
                 --output=$ABS_OUT \
                 $BED_FLAG \
-                --use_gpu \
+                {params.gpu_flag} \
                 --qual=2 \
                 --snp_min_af=0.08 \
                 --indel_min_af=0.15 \
@@ -1959,7 +1981,9 @@ rule deepvariant_call:
         # DeepVariant small model, off by default (deepvariant.small_model: false).
         # Benchmark (GIAB v5.0q, HG002): at 20x-40x it changes F1 by <= 0.003; at 10x it lowers
         # SNV recall to 0.49, so the panel default keeps it off.
-        small_model = "" if (config.get("deepvariant") or {}).get("small_model", False) else "--disable_small_model"
+        small_model = "" if (config.get("deepvariant") or {}).get("small_model", False) else "--disable_small_model",
+        nv          = "--nv" if DV_GPU else "",
+        device      = "GPU" if DV_GPU else "CPU"
     log:
         out = os.path.join(config["samples_root"], "{sample}", "logs", "deepvariant.stdout.log"),
         err = os.path.join(config["samples_root"], "{sample}", "logs", "deepvariant.stderr.log")
@@ -1974,7 +1998,10 @@ rule deepvariant_call:
         echo "  BED     : {input.bed}"        >> {log.out}
         echo "  model   : ONT_R104 (DeepVariant {params.dv_version}) {params.small_model}" >> {log.out}
         echo "  runner  : Apptainer {params.sif}" >> {log.out}
+        echo "  device  : {params.device} (deepvariant.use_gpu)" >> {log.out}
 
+        # intermediate files of an earlier, interrupted run must not be mixed into this one
+        rm -rf {params.outdir}/tmp
         mkdir -p {params.outdir}/tmp
         mkdir -p {params.outdir}/dv_logs
 
@@ -2007,7 +2034,7 @@ rule deepvariant_call:
         mkdir -p $ABS_OUT/apptainer_tmp
 
         apptainer exec \
-            --nv \
+            {params.nv} \
             --no-home \
             --cleanenv \
             --home /tmp \
@@ -2387,7 +2414,7 @@ rule build_run_summary:
             config["samples_root"], "{sample}", "qc", "nanoplot", "{sample}_NanoStats.txt"
         )
     params:
-        seq_summary = config["sequencing_summary_file"]
+        seq_summary = config.get("sequencing_summary_file", "")
     output:
         summary = os.path.join(
             config["samples_root"], "{sample}", "report", "data",
@@ -2409,7 +2436,7 @@ rule build_run_summary:
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] build_run_summary started" > {log.out}
 
         python3 {SCRIPTS}/build_run_summary.py \
-            --seq_summary  {params.seq_summary} \
+            --seq_summary  "{params.seq_summary}" \
             --nanostats    {input.nanostats} \
             --out_summary  {output.summary} \
             --out_display  {output.display} \
@@ -3474,7 +3501,7 @@ rule build_sequencing_performance:
             --run_summary        {input.run_summary} \
             --targeted_bam       {input.targeted_bam} \
             --targeted_nanostats {input.targeted_nanostats} \
-            --seq_summary        {params.seq_summary} \
+            --seq_summary        "{params.seq_summary}" \
             --out_tsv            {output.tsv} \
             --sample             {wildcards.sample} \
             >> {log.out} 2>> {log.err}

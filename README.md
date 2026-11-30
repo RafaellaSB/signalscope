@@ -109,15 +109,19 @@ with them, only when the user clicks.
 
 | | Tested with |
 |---|---|
-| Linux, 16+ cores, 64 GB+ RAM | Linux server, 20 cores, 128 GB |
-| NVIDIA GPU (recommended; DeepVariant and Clair3 use it) | GeForce RTX 3090, driver 550 |
-| Apptainer | 1.4.5 |
+| Linux, 16+ cores, 60 GB+ RAM | Linux servers: 20 cores, 128 GB; 48 cores, 62 GB |
+| Disk: about 15 GB for the containers (about 25 GB more of temporary space while building them), plus the conda environment and the annotation resources | |
+| NVIDIA GPU (optional; used for whole genomes, see below) | GeForce RTX 3090, driver 550 |
+| Apptainer | 1.4.5 (system), 1.5.4 (conda-forge, user install) |
 | Snakemake | 5.10.0 |
 | Python 3 with pandas, numpy, matplotlib, pysam, pillow | |
 | conda environment: minimap2, samtools, bcftools, Sniffles2, cuteSV, WhatsHap, mosdepth, NanoPlot | Sniffles2 2.7.5, cuteSV 2.1.3, WhatsHap 1.7, bcftools 1.24, samtools 1.23.1 |
 | IGV desktop (headless, for screenshots) | 2.19.7 |
 
-Without a GPU the pipeline still runs; DeepVariant then runs on the CPU and is much slower.
+DeepVariant and Clair3 run on the CPU or the GPU, set by `deepvariant.use_gpu` and `clair3.use_gpu`
+in `config.yaml` (`auto`, `true` or `false`). `auto` uses the CPU in panel mode, where a gene panel
+takes minutes, and the GPU in WGS mode. If GPU runs fail or stop responding with your driver, set
+both to `false`.
 
 ## Installation
 
@@ -125,6 +129,16 @@ Without a GPU the pipeline still runs; DeepVariant then runs on the CPU and is m
 git clone https://github.com/RafaellaSB/signalscope.git && cd signalscope
 conda env create -f envs/signalscope.yml && conda activate signalscope
 ```
+
+Install on a disk with space (not a nearly full system disk). Without administrator rights:
+- conda: Miniforge installs in your own folder (`bash Miniforge3-Linux-x86_64.sh -b -p <folder>`).
+- Apptainer: `conda create -n apptainer -c conda-forge apptainer` (needs unprivileged user
+  namespaces). Add its `bin` folder to the END of `PATH` after activating `signalscope`, so that
+  `python3` stays the one of the `signalscope` environment, and set `APPTAINER_TMPDIR` and
+  `APPTAINER_CACHEDIR` to a folder on a disk with space.
+
+Check before running: `which python3 snakemake apptainer` should show `python3` and `snakemake`
+from the `signalscope` environment.
 
 ### Containers
 
@@ -164,9 +178,18 @@ not include or redistribute them; each has its own terms, which every user must 
 | `gtf`, `region_index` | Ensembl GRCh38 release 116 GTF (the region index is built from it on the first run) | Ensembl terms (ensembl.org) |
 | `sv_exon_bed` | protein-coding exons of all genes, +-20 bp, from the GTF | built locally (see below) |
 | VEP cache | Ensembl VEP 116 offline cache, GRCh38 | Ensembl terms (ensembl.org) |
+| `spliceai_env` | a separate environment with SpliceAI, used for variants without a precomputed score (see below) | SpliceAI: free for academic and not-for-profit use (Illumina) |
 
 SpliceAI scores are used for SNVs; indel scores are used when the indel score file is present
 (`spliceai_scores.masked.indel.hg38.vcf.gz` in `vep_plugin_data/spliceai/`).
+
+SpliceAI environment (`spliceai_env`, a conda environment or a Python virtual environment; tested
+versions):
+
+```bash
+conda create -n spliceai -c conda-forge python=3.10 pip
+conda run -n spliceai pip install spliceai==1.3.1 tensorflow==2.13.1 keras==2.13.1 "setuptools<81"
+```
 
 ## Running a sample
 
@@ -181,7 +204,8 @@ snakemake -n --configfile config/<sample>.yaml --config sample=<sample> --cores 
 snakemake    --configfile config/<sample>.yaml --config sample=<sample> --cores 12
 ```
 
-`--cores` caps the cores used by all jobs together; lower it on a shared server.
+`--cores` caps the cores used by all jobs together; lower it on a shared server. A panel run takes
+a few hours; run it inside `screen` or `tmux` so it continues after you log out.
 
 ### Panel BED
 

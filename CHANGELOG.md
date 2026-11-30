@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.10.1 (2026-12-01)
+
+Installation and portability release. On a second server, the decision-tree results for the
+example sample were identical to v1.10.0; DeepVariant on the CPU made two more calls than on the GPU,
+neither of which changed any result.
+
+- DeepVariant and Clair3 can run on the CPU or the GPU: `deepvariant.use_gpu` and `clair3.use_gpu`
+  (`auto`, `true`, `false`); `auto` uses the CPU in panel mode and the GPU in WGS mode. The log of
+  each caller records the device used.
+- DeepVariant starts from an empty intermediate folder, so files of an interrupted run are never
+  reused.
+- SpliceAI for variants without a precomputed score runs from a conda environment or a Python
+  virtual environment (`resources.spliceai_env`).
+- A sample without a sequencing summary file (for example simulated reads or a FASTQ input) runs
+  through the run-summary steps; the run duration is then reported as not available.
+- Environment file: plotly pinned to 6.9.0 (needed by NanoPlot 1.47.1).
+- README: installation without administrator rights (Miniforge, Apptainer from conda-forge), disk
+  space, PATH order, the SpliceAI environment with tested versions, and running in screen or tmux.
+
 ## v1.10.0 (2026-11-25)
 
 ### Small variants
