@@ -1,5 +1,5 @@
 # =============================================================================
-# SignalScope v1.10.0 - sample configuration (one per sample)
+# SignalScope v1.10.1 - sample configuration (one per sample)
 #   cp config/sample.template.yaml config/<sample>.yaml   (then edit)
 #   snakemake --configfile config/<sample>.yaml --config sample=<sample> --cores 12
 # Values here override config.yaml. Replace every <...>.
