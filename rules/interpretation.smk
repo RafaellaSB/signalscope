@@ -21,7 +21,7 @@ def _res(key):
 
 DT_SEX       = DT_CFG.get("sample_sex", "unknown")
 DT_GT_GIVEN  = DT_CFG.get("gene_table", "") or ""
-DT_REPORT_V  = str(DT_CFG.get("report_version", "1.10.0"))
+DT_REPORT_V  = str(DT_CFG.get("report_version", "1.10.1"))
 DT_META      = DT_CFG.get("sample_metadata", "") or ""
 DT_TARGET_BED = config.get("report_bed", "") or config.get("panel_bed", "")
 VEP_TREE = ("apptainer exec --cleanenv " + _vep_binds() + " --bind "
