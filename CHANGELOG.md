@@ -1,10 +1,11 @@
 # Changelog
 
-## v1.10.1 (2026-12-01)
+## v1.10.1 (2026-11-30)
 
-Installation and portability release. On a second server, the decision-tree results for the
-example sample were identical to v1.10.0; DeepVariant on the CPU made two more calls than on the GPU,
-neither of which changed any result.
+Installation and portability release. Installed from this repository on a second server, with
+DeepVariant and Clair3 on the CPU, both example samples gave the same tiered small and structural
+variants as v1.10.0 on the GPU; the variant calls differed by at most five of about 38,700 records,
+none of which reached a tier.
 
 - DeepVariant and Clair3 can run on the CPU or the GPU: `deepvariant.use_gpu` and `clair3.use_gpu`
   (`auto`, `true`, `false`); `auto` uses the CPU in panel mode and the GPU in WGS mode. The log of
