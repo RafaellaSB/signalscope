@@ -15,7 +15,7 @@ import os
 import re
 from collections import Counter
 
-TREE_VERSION = "1.10.0"
+TREE_VERSION = "1.10.1"
 
 TIER_STYLE = """
 <style>

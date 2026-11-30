@@ -112,10 +112,11 @@ def parse_spliceai_info(info):
 
 
 def run_chunk(env, ref, ann, vcf_in, vcf_out, log):
-    cmd = ("source %s/bin/activate && spliceai -I %s -O %s -R %s -A %s -D 50 -M 1" % (
-        env, vcf_in, vcf_out, ref, ann))
+    # the environment's own spliceai launcher (works for a conda environment and a Python venv)
+    cmd = [os.path.join(env, "bin", "spliceai"), "-I", vcf_in, "-O", vcf_out, "-R", ref, "-A", ann,
+           "-D", "50", "-M", "1"]
     with open(log, "w") as lf:
-        r = subprocess.run(["bash", "-c", cmd], stdout=lf, stderr=subprocess.STDOUT)
+        r = subprocess.run(cmd, stdout=lf, stderr=subprocess.STDOUT)
     return r.returncode
 
 
@@ -131,6 +132,9 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--workdir", default="")
     a = ap.parse_args()
+    if not os.access(os.path.join(a.spliceai_env, "bin", "spliceai"), os.X_OK):
+        sys.exit("[FATAL] no spliceai in %s/bin (resources.spliceai_env must be the SpliceAI environment folder)"
+                 % a.spliceai_env)
     t0 = time.time()
     genes, _ = cs.load_gene_table(a.gene_table, "green")
     panel = set(genes)

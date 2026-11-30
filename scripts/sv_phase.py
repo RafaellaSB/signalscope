@@ -33,7 +33,7 @@ from collections import Counter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sv_dosage_annotate as sd  # noqa: E402
 
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 COLS = ["sv", "gt", "phase_gt", "phase_set", "reads_listed", "reads_tagged", "hp1", "hp2", "note"]
 READ_KEYS = ("RNAMES", "READ_IDS", "READS")
 

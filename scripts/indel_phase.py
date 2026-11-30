@@ -42,7 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sv_phase import assign  # noqa: E402  (same rule as the SVs)
 from sv_dosage_annotate import open_any  # noqa: E402
 
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 CIGAR_RE = re.compile(r"(\d+)([MIDNSHP=X])")
 COLS = ["chrom", "pos", "ref", "alt", "gt", "phase_gt", "phase_set", "reads_with_indel",
         "reads_tagged", "hp1", "hp2", "ref_reads_tagged", "ref_reads_same_hp", "note"]

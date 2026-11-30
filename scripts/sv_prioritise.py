@@ -51,7 +51,7 @@ import csv
 import re
 import sys
 
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 DOMINANT = {"AD", "XLD", "XL", "IMPRINTED"}
 RECESSIVE = {"AR", "XLR", "XL"}
 LOF_TYPES = {"DEL", "INV", "INS", "BND"}
