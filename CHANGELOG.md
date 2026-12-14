@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.10.2 (2026-12-14)
+
+Structural-variant prioritisation fixes.
+
+- A ClinGen dosage flag counts towards the SV tier only when the SV touches a coding exon of the
+  gene, covers the whole transcript or at least half of the gene, or covers a ClinGen dosage
+  region. A small SV in a UTR, non-coding exon or intron of the flagged gene is tiered by its
+  region like any other SV; its flag stays in the dosage table, marked "yes, not counted", with the
+  reason. Example: a 53 bp homozygous deletion in the 3' UTR of a recessive (ClinGen HI 30) gene no
+  longer reaches Tier 1.
+- SVs with genotype 0/0 (reported absent by the caller) get no dosage flag and are listed only.
+- New column `dosage_counted` in `sv_tiers.tsv`; the report lists flags that were not counted
+  separately.
+
 ## v1.10.1 (2026-11-30)
 
 Installation and portability release. Installed from this repository on a second server, with

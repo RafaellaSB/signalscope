@@ -1,5 +1,5 @@
 # =============================================================================
-# SignalScope v1.10.1 - site configuration (config.yaml)
+# SignalScope v1.10.2 - site configuration (config.yaml)
 #
 # Snakemake always reads this file first. Fill in the paths in sections 1-4 ONCE for your
 # server. Everything about one sample (its BAM, panel, sex, ...) goes in a separate sample
@@ -115,11 +115,11 @@ decision_tree:
   gnomad_remote: false         # true sends variant POSITIONS to the public gnomAD files: keep false for patients
   research_track: true         # false: leave out variants in genes outside the panel (no consent for such findings)
   sample_metadata: ''
-  report_version: "1.10.1"
+  report_version: "1.10.2"
 
 # Report header
 report:
-  version: '1.10.1'
+  version: '1.10.2'
   platform: ONT PromethION
   library: <library kit, e.g. SQK-NBD114.24>
   targeting: Adaptive sampling
