@@ -22,6 +22,7 @@ For every structural variant (>= 50 bp) from Sniffles2 and/or CuteSV:
        - HI 2 / TS 2 ("some evidence") gives a review note, no flag.
        - an SV found by one caller only keeps its flag or note, marked "single caller: confirm
          in IGV" (same policy as single-caller small variants).
+       - an SV with genotype 0/0 (the caller reports it absent from the sample) gets no flag.
 
   6. a second, LONG-READ population frequency (--lr_sv, e.g. CoLoRSdb v1.2.0 pbsv/Jasmine,
      GRCh38). gnomAD-SV is built from short reads and misses many insertions and repeat SVs that
@@ -401,10 +402,17 @@ def dosage_decision(svtype, gt, gene_hits, region_hits, common, concordance):
       score 30, DEL, homozygous  -> flag (both copies of a recessive gene lost)
       score 30, DEL, otherwise   -> note: carrier of a recessive gene, look for a second variant
       score 2                    -> note: some evidence for dosage sensitivity, review
-      single caller              -> note: confirm in IGV (every single-caller SV)"""
+      single caller              -> note: confirm in IGV (every single-caller SV)
+      genotype 0/0               -> no flag: the caller reports the SV as absent"""
     hom = gt.replace("|", "/") in ("1/1",)
     key = "HI" if svtype == "DEL" else "TS"
     flagged, notes = [], []
+    if gt.replace("|", "/") == "0/0":
+        # the caller itself reports the SV as absent from the sample (reference genotype)
+        notes.append("genotype 0/0: reported absent by the caller, no dosage flag")
+        if concordance and concordance != "both":
+            notes.append("found by one caller only (%s): confirm in IGV" % concordance.replace("_only", ""))
+        return False, [], notes
     for kind, hits in (("gene", gene_hits), ("region", region_hits)):
         for name, sc in hits:
             if sc == "3":

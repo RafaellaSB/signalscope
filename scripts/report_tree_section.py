@@ -15,7 +15,7 @@ import os
 import re
 from collections import Counter
 
-TREE_VERSION = "1.10.1"
+TREE_VERSION = "1.10.2"
 
 TIER_STYLE = """
 <style>
@@ -184,7 +184,7 @@ GLOSSARY = {
     "Type": "SV type: DEL deletion, DUP duplication, INV inversion, INS insertion, BND breakend (translocation).",
     "Length": "SV length in bp.",
     "GT": "Genotype of the SV from the caller (0/1 heterozygous, 1/1 homozygous).",
-    "SV tier": "Triage tier of the SV: Tier 1 high priority, Tier 2 carrier / second-hit search, Tier 3 review; 'listed' = shown for completeness (low impact, common, low read support, or gene outside the gene table). Not a copy-number classification.",
+    "SV tier": "Triage tier of the SV: Tier 1 high priority, Tier 2 carrier / second-hit search, Tier 3 review; 'listed' = shown for completeness (low impact, common, low read support, genotype 0/0, or gene outside the gene table). Not a copy-number classification.",
     "SV impact": "Impact on the gene: high = coding exon of the MANE Select (or canonical) transcript, the whole transcript, or a ClinGen dosage region; moderate = UTR, within 50 bp of an exon, promoter (up to 1 kb upstream) or an exon of another transcript; low = elsewhere.",
     "Phase (SV)": "Haplotype of a heterozygous SV from its supporting reads (at least 2 reads with a haplotype tag, 80% or more on one copy, in one phase set), with the phase set. Comparable with the small variants of the same phase set. Homozygous SVs need no phase.",
     "Frequency (SV)": "Population frequency of a matching SV in gnomAD-SV v4.1 (short reads) and CoLoRSdb v1.2.0 (long reads, about 1,400 people). Common = above 1% in either: listed. Absent from both: frequency unknown, kept.",
@@ -201,7 +201,7 @@ GLOSSARY = {
     "SIFT / PolyPhen": "SIFT and PolyPhen predictions from VEP. Shown for review, not scored: one calibrated predictor (REVEL) is used for missense evidence (Pejaver et al. 2022).",
     "gnomAD (VEP cache)": "Allele frequencies from the VEP gnomAD annotation (exomes, genomes, highest population). The tree uses the GroupMax FAF95 shown as 'Frequency used'.",
     "Type": "SNV, MNV, insertion, deletion or delins, from the alleles.",
-    "Dosage flag": "Rare deletion over the exons of a haploinsufficient gene or region (ClinGen HI 3), a homozygous deletion of a recessive gene (HI 30), or a rare duplication over a triplosensitive one (TS 3). A heterozygous deletion of a recessive gene (HI 30) and scores of 2 (some evidence) are noted, not flagged. Every SV found by one caller only is marked 'confirm in IGV' (in the benchmark, how often such SVs are true depended on depth and caller).",
+    "Dosage flag": "Rare deletion over the exons of a haploinsufficient gene or region (ClinGen HI 3), a homozygous deletion of a recessive gene (HI 30), or a rare duplication over a triplosensitive one (TS 3). A heterozygous deletion of a recessive gene (HI 30) and scores of 2 (some evidence) are noted, not flagged. Every SV found by one caller only is marked 'confirm in IGV' (in the benchmark, how often such SVs are true depended on depth and caller). A flag does not count for the SV tier when the SV touches only a UTR, non-coding exon or intron of the gene and covers less than half of it. SVs with genotype 0/0 (reported absent by the caller) are not flagged.",
     "Note": "Notes from the dosage annotation.",
 }
 TIER_TIPS = {
@@ -596,7 +596,8 @@ def _sv_table(rows):
                   if r.get("gnomad_sv_status") else "&ndash;"),
             _e(r.get("lr_sv_af")) if r.get("lr_sv_af") else ("<span class='na' style='font-size:10.5px'>%s</span>" % _e(
                 (r.get("lr_sv_status") or "").split(" (")[0]) if r.get("lr_sv_status") else "&ndash;"),
-            "<strong style='color:#b03a2e'>yes</strong>" if r.get("dosage_flag") == "yes" else "&ndash;",
+            ("<span class='na'>yes, not counted</span>" if (SVT.get(r.get("sv")) or {}).get("dosage_counted") == "no"
+             else "<strong style='color:#b03a2e'>yes</strong>") if r.get("dosage_flag") == "yes" else "&ndash;",
             "<div style='font-size:10.5px;min-width:320px'>%s</div>" % _e(r.get("note")),
         ]
         h += "<tr class='smr'>" + "".join("<td>%s</td>" % c for c in cells) + "</tr>"
@@ -731,11 +732,14 @@ def build_tree_html(tree_dir, sample, sv_dosage="", igv=None, igv_fn=None):
     t3 = [r for r in allc if r.get("triage_tier") == "Tier3_review"]
     hla = _read(pre + ".not_interpretable.tsv")
     svs = _read(sv_dosage)
-    sv_flag = [r for r in svs if r.get("dosage_flag") == "yes"]
     SVT.clear()
     svt_path = sv_dosage[:-len(".sv_dosage.tsv")] + ".sv_tiers.tsv" if sv_dosage.endswith(".sv_dosage.tsv") else ""
     for t in _read(svt_path):
         SVT[t.get("sv")] = t
+    # a dosage flag that sv_prioritise.py did not count (an SV in a UTR / intron of the gene only)
+    sv_flag_nc = [r for r in svs if r.get("dosage_flag") == "yes"
+                  and (SVT.get(r.get("sv")) or {}).get("dosage_counted") == "no"]
+    sv_flag = [r for r in svs if r.get("dosage_flag") == "yes" and r not in sv_flag_nc]
     sv_tiered = [t for t in SVT.values() if t.get("sv_tier") in SV_TIER_BADGE]
     sv_tiered.sort(key=lambda t: (list(SV_TIER_BADGE).index(t["sv_tier"]), t.get("gene", "")))
     research = _read(pre + ".research.tsv")
@@ -794,7 +798,9 @@ def build_tree_html(tree_dir, sample, sv_dosage="", igv=None, igv_fn=None):
         "regions, gnomAD-SV frequency; a dosage flag for rare deletions over HI 3 coding exons or regions, homozygous "
         "deletions of HI 30 (recessive) genes and rare duplications over TS 3; heterozygous deletions of HI 30 genes "
         "(carriers) and scores of 2 are noted, not flagged; single-caller SVs are marked for confirmation. gnomAD-SV match: reciprocal overlap &ge; 50%% (DEL, DUP, INV); insertions within "
-        "500 bp with size ratio &ge; 0.7 (Truvari defaults); breakends not matched. Any SV touching a coding exon of a "
+        "500 bp with size ratio &ge; 0.7 (Truvari defaults); breakends not matched. A dosage flag counts for the SV tier "
+        "unless the SV touches only a UTR, non-coding exon or intron of the gene and covers less than half of it; SVs with "
+        "genotype 0/0 are listed only. Any SV touching a coding exon of a "
         "panel gene is marked for review. Copy-number classification is not automated.</li>"
         "<li>Region of every variant (coding exon, UTR, intron, upstream / downstream with distance, intergenic "
         "with the nearest gene) on the MANE Select transcript, else the Ensembl canonical one, from the Ensembl "
@@ -838,6 +844,10 @@ def build_tree_html(tree_dir, sample, sv_dosage="", igv=None, igv_fn=None):
                 % (len(research), _research_table(research)))
     if svs:
         flagged = _sv_table(sv_flag) if sv_flag else "<p class='note'>No SV met the dosage-flag criteria.</p>"
+        if sv_flag_nc:
+            flagged += ("<details class='methods-details'><summary>Dosage flags not counted (%d): the SV touches only a "
+                        "UTR, non-coding exon or intron of the gene and covers less than half of it</summary>%s"
+                        "</details>" % (len(sv_flag_nc), _sv_table(sv_flag_nc)))
         sv_note = [r for r in svs if r.get("dosage_flag") != "yes" and ("carrier" in (r.get("note") or "")
                                                                      or "some evidence" in (r.get("note") or ""))]
         if sv_note:
@@ -856,12 +866,13 @@ def build_tree_html(tree_dir, sample, sv_dosage="", igv=None, igv_fn=None):
                     "or gene outside the gene table); %d in HLA/MHC. %d of %d heterozygous SVs are phased. "
                     "%d SVs found by one caller only (at most Tier 3; confirm in IGV).</p>%s"
                     "<div class='tier-h'>ClinGen dosage annotation</div>"
-                    "<p class='note'>%d with a dosage flag; %d touching a coding exon of a panel gene.</p>%s"
+                    "<p class='note'>%d with a dosage flag%s; %d touching a coding exon of a panel gene.</p>%s"
                     "<details class='methods-details'><summary>All structural variants (%d)</summary>%s</details></div>"
                     % (len(SVT), ntier.get("Tier1_high_priority", 0), ntier.get("Tier2_carrier_second_hit_search", 0),
                        ntier.get("Tier3_review", 0), ntier.get("listed", 0), ntier.get("not_interpretable_HLA", 0),
                        nph, len(het), sum(1 for r in svs if r.get("concordance") not in ("", "both", None)),
-                       tiered, len(sv_flag), sum(1 for g in REG.values() if g.get("kind") == "sv" and g.get("exon_disruption")),
+                       tiered, len(sv_flag), (" (%d more not counted: UTR or intron only)" % len(sv_flag_nc)) if sv_flag_nc else "",
+                       sum(1 for g in REG.values() if g.get("kind") == "sv" and g.get("exon_disruption")),
                        flagged, len(svs), _sv_table(svs)))
         else:
             out += ("<div class='card mt'><h2>Structural variants: dosage annotation</h2>"

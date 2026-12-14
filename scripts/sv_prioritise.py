@@ -12,7 +12,8 @@ DECISION STEPS (each SV gets one tier and every reason)
   1. Gene       the SV's gene (region_annotate) is in the gene table; HLA genes -> not interpretable;
                 outside the table -> listed only
   2. Impact     high:     touches a coding exon of the gene's MANE / canonical transcript (any SV type),
-                          covers the whole transcript, or carries a ClinGen dosage flag
+                          covers the whole transcript, or carries a ClinGen dosage flag that counts
+                          (see DOSAGE FLAG below)
                 moderate: 5'/3' UTR or non-coding exon; intron within --near_exon bp of an exon;
                           promoter (upstream within --promoter bp); breakpoint uncertainty could reach
                           a coding exon; or a coding exon of ANOTHER transcript of the gene (exon BED)
@@ -37,6 +38,11 @@ DECISION STEPS (each SV gets one tier and every reason)
                       small variants in the gene
                 heterozygous primary, inheritance unknown -> Tier 2
                 supporting evidence, single caller, or loss of function not the mechanism -> Tier 3
+  DOSAGE FLAG (sv_dosage_annotate.py) counts as high impact unless the SV only touches a UTR, a
+  non-coding exon or an intron of the one flagged gene, covers less than half of it and hits no
+  ClinGen dosage region: a small deletion in a 3' UTR does not remove the gene. Such a flag is kept
+  in the dosage table, marked 'not counted', and the SV is tiered by its region like any other SV.
+  GENOTYPE 0/0: the caller itself reports the SV as absent from the sample -> listed only.
   Phase: an SV and a second hit are 'in trans' or 'in cis' when both are phased
   in the same phase block (sv_phase.py and the union phasing of the small variants); a second hit
   in cis is not two hits (Tier 2, as in the small-variant tree); otherwise 'phase unknown'.
@@ -51,13 +57,14 @@ import csv
 import re
 import sys
 
-VERSION = "1.10.1"
+VERSION = "1.10.2"
+
 DOMINANT = {"AD", "XLD", "XL", "IMPRINTED"}
 RECESSIVE = {"AR", "XLR", "XL"}
 LOF_TYPES = {"DEL", "INV", "INS", "BND"}
 COLS = ["sv", "chrom", "start", "end", "svtype", "svlen", "gt", "callers", "support", "vaf", "gene", "moi",
         "region", "region_detail", "impact", "evidence", "frequency", "phase_gt", "phase_set", "sv_tier", "reasons",
-        "second_hits"]
+        "second_hits", "dosage_counted"]
 PHASE = {}   # sv -> (phase_gt, phase_set) from sv_phase.py (--sv_phase)
 
 
@@ -96,16 +103,40 @@ def other_tx_exon(dosage_row, gene):
     return bool(m and int(m.group(1)) > 0)
 
 
+GENE_OV_RE = re.compile(r"([^\s;(]+)\(HI=[^,]*,TS=[^,]*,(\d+)%")
+
+
+def dosage_counted(sv, reg):
+    """'' (no dosage flag), 'yes' or 'no' (see DOSAGE FLAG in the module notes)."""
+    if sv.get("dosage_flag") != "yes":
+        return ""
+    if (sv.get("dosage_regions") or "").strip():
+        return "yes"                                   # a ClinGen region covered >= 50%
+    region = reg.get("region", "")
+    if region == "coding_exon" or (reg.get("region_detail") or "").startswith("whole transcript"):
+        return "yes"
+    flagged = {x.split("(")[0].strip() for x in (sv.get("dosage_genes") or "").split(";") if x.strip()}
+    gene = reg.get("region_gene") or reg.get("gene") or ""
+    if not flagged or flagged != {gene}:
+        return "yes"                                   # flag on another gene: keep it (conservative)
+    pct = {m.group(1): int(m.group(2)) for m in GENE_OV_RE.finditer(sv.get("genes_overlapped") or "")}
+    if pct.get(gene, 0) >= 50:
+        return "yes"
+    if region in ("5_prime_UTR", "3_prime_UTR", "noncoding_exon", "intron"):
+        return "no"
+    return "yes"
+
+
 def impact_of(sv, reg, args):
     region, detail = reg.get("region", ""), reg.get("region_detail", "")
     gene = reg.get("region_gene") or reg.get("gene") or ""
-    if sv.get("dosage_flag") == "yes":
+    if dosage_counted(sv, reg) == "yes":
         return "high", "ClinGen dosage flag (%s)" % (sv.get("dosage_genes") or sv.get("dosage_regions") or "")
     if region == "coding_exon":
         return "high", ("covers the whole transcript" if detail.startswith("whole transcript")
                         else "touches a coding exon (%s)" % detail.split(";")[0])
     if region in ("5_prime_UTR", "3_prime_UTR", "noncoding_exon"):
-        return "moderate", region.replace("_", " ").replace("prime", "'")
+        return "moderate", region.replace("_prime_", "' ").replace("_", " ")
     if "could reach coding exon" in (reg.get("boundary_note") or ""):
         return "moderate", "breakpoint uncertainty could reach a coding exon"
     if gene and other_tx_exon(sv, gene):
@@ -155,8 +186,14 @@ def prioritise(sv, reg, gt_row, cands, sv_primary_by_gene, args):
         return out, ["HLA / MHC gene"]
     if gt_row is None and sv.get("dosage_flag") != "yes":
         return out, ["gene not in the gene table" if gene else "in no gene"]
+    if (sv.get("gt") or "").replace("|", "/") == "0/0":
+        out["impact"] = ""
+        return out, ["genotype 0/0: the caller reports the SV as absent from this sample"]
     impact, why = impact_of(sv, reg, args)
     out["impact"] = impact
+    if dosage_counted(sv, reg) == "no":
+        reasons.append("ClinGen dosage flag not counted (%s only touches the %s and covers < 50%% of the gene)"
+                       % (sv.get("svtype", "SV"), reg.get("region", "").replace("_prime_", "' ").replace("_", " ")))
     reasons.append(why)
     if impact == "low":
         return out, reasons
@@ -178,7 +215,7 @@ def prioritise(sv, reg, gt_row, cands, sv_primary_by_gene, args):
         out["frequency"] = "unknown (not in gnomAD-SV%s)" % (" or the long-read resource" if "lr_sv_af" in sv else "")
         reasons.append("frequency unknown: " + out["frequency"][9:-1])
     lof_ok = (gt_row or {}).get("lof_not_mechanism", "").lower() != "yes"
-    primary = impact == "high" and (sv.get("dosage_flag") == "yes" or (sv["svtype"] in LOF_TYPES and lof_ok))
+    primary = impact == "high" and (dosage_counted(sv, reg) == "yes" or (sv["svtype"] in LOF_TYPES and lof_ok))
     out["evidence"] = "primary" if primary else "supporting"
     if impact == "high" and not primary:
         reasons.append("duplication without a dosage flag" if sv["svtype"] == "DUP"
@@ -236,7 +273,8 @@ def main(argv=None):
         reg = regs.get(sv["sv"], {})
         g = reg.get("region_gene") or reg.get("gene") or ""
         imp, _ = impact_of(sv, reg, a)
-        if g in gt and imp == "high" and sv.get("concordance") == "both" and sv["svtype"] in LOF_TYPES:
+        if g in gt and imp == "high" and sv.get("concordance") == "both" and sv["svtype"] in LOF_TYPES \
+                and (sv.get("gt") or "").replace("|", "/") != "0/0":
             sv_primary_by_gene.setdefault(g, []).append(sv["sv"])
     n = {}
     with open(a.out, "w") as fh:
@@ -253,6 +291,7 @@ def main(argv=None):
                                                 "support", "vaf")}
             row.update(out)
             row["phase_gt"], row["phase_set"] = PHASE.get(sv["sv"], ("", ""))
+            row["dosage_counted"] = dosage_counted(sv, reg)
             row["reasons"] = "; ".join(x for x in reasons if x)
             n[row["sv_tier"]] = n.get(row["sv_tier"], 0) + 1
             fh.write("\t".join(str(row.get(c, "")) for c in COLS) + "\n")
