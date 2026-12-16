@@ -1,5 +1,45 @@
 # Changelog
 
+## v1.11.0 (2026-12-16)
+
+Whole-genome (WGS) mode with the decision tree. Panel and WGS are two modes of one pipeline, and
+every run goes through the decision tree. Re-run with this release, both example panel samples
+gave the same tiered small and structural variants as v1.10.0, and the spike-in test (five draws,
+396 ClinVar pathogenic variants) gave the same result as v1.10.
+
+### WGS mode
+- `mode: wgs`: variants are called on the whole genome and the decision tree looks at the genes of
+  the gene table (`decision_tree.gene_table`, required in WGS mode; for example the PanelApp
+  Australia Mendeliome green genes from `scripts/panelapp_fetch.py`).
+- `wgs.regions`: `genes` (whole genes +- `wgs.gene_flank`, default 10 kb, as the panel BEDs;
+  intronic variants reach the tree through SpliceAI or ClinVar) or `exons` (coding exons +-20 bp).
+  SVs are looked at over the whole genes with their flanks plus the ClinGen dosage regions.
+- A gene whose symbol is not in the Ensembl annotation is looked up by its aliases in the gene
+  table.
+- `start_from: vcf` reuses existing calls (`existing_bam`, `existing_clair3_vcf`,
+  `existing_dv_vcf`, optional `existing_sniffles_vcf` and `existing_cutesv_vcf`) and runs from the
+  region filter onward; the run stops when the chromosome names of a VCF do not match the reference.
+- DeepVariant's intermediate files are removed after a successful whole-genome run; a BAM already
+  sorted by coordinate is linked, not copied.
+- Report: depth over the genome and over the gene-table genes (no enrichment block), wording for
+  gene-table genes instead of a panel.
+
+### All modes
+- One version number for the whole pipeline (`scripts/signalscope_version.py`), shown in the
+  report header, footer and methods.
+- Homozygous or hemizygous calls carried by fewer than 80% of the reads get the review flag
+  `hom_call_but_allele_fraction` (`--hom_min_af`); the tier is not changed.
+- When the SV calls list no supporting reads, the report says that SV phasing was not possible.
+- A gene table whose rows have more columns than its header stops the run with an error;
+  `scripts/panelapp_fetch.py` removes tabs and line breaks inside PanelApp fields.
+- The decision tree is the only interpretation route: `decision_tree.enabled: false` and the
+  optional `avi`, `methylation` and `phasing.enabled` modules stop the run with an error. Phasing
+  stays on inside the decision tree (`phasing.whatshap_bin`). Removed: `scripts/snv_process.py`,
+  `indel_process.py`, `sv_process.py`, `annotate_avi.py`, `annotate_phasing.py`,
+  `extract_variant_methylation.py`, `check_clinical_methylation.py`, the
+  `clinical_filtering` settings and `decision_tree.report_version` (the version comes from
+  `scripts/signalscope_version.py`).
+
 ## v1.10.2 (2026-12-14)
 
 Structural-variant prioritisation fixes.

@@ -96,11 +96,9 @@ validated methods. Any finding must be confirmed by the laboratory's validated w
 clinical use. Running it on patient samples requires the approvals of your own institution
 (ethics, data governance).
 
-**Patient data stay on your server by default.** Two settings send information outside:
-- `decision_tree.gnomad_remote: true` reads variant **positions** from the public gnomAD files on
-  Google Cloud (default `false`; keep it `false` for patients);
-- `avi.enabled: true` sends variants to the Google DeepMind AlphaGenome service (WGS mode only,
-  default `false`; its terms exclude clinical use).
+**Patient data stay on your server by default.** One setting sends information outside:
+`decision_tree.gnomad_remote: true` reads variant **positions** from the public gnomAD files on
+Google Cloud (default `false`; keep it `false` for patients).
 
 Links in the report (ClinVar, gnomAD, VarSome, OMIM) open those websites, and so share the variant
 with them, only when the user clicks.
@@ -113,7 +111,7 @@ with them, only when the user clicks.
 | Disk: about 15 GB for the containers (about 25 GB more of temporary space while building them), plus the conda environment and the annotation resources | |
 | NVIDIA GPU (optional; used for whole genomes, see below) | GeForce RTX 3090, driver 550 |
 | Apptainer | 1.4.5 (system), 1.5.4 (conda-forge, user install) |
-| Snakemake | 5.10.0 |
+| Snakemake | 5.10.0, 9.25.2 |
 | Python 3 with pandas, numpy, matplotlib, pysam, pillow | |
 | conda environment: minimap2, samtools, bcftools, Sniffles2, cuteSV, WhatsHap, mosdepth, NanoPlot | Sniffles2 2.7.5, cuteSV 2.1.3, WhatsHap 1.7, bcftools 1.24, samtools 1.23.1 |
 | IGV desktop (headless, for screenshots) | 2.19.7 |
@@ -234,6 +232,38 @@ For another panel:
 python3 scripts/panelapp_fetch.py --search kidney
 python3 scripts/panelapp_fetch.py --panel <id> --out assets/gene_tables/<panel>.tsv
 ```
+
+## WGS mode
+
+For whole genomes (one or more flow cells per person, no adaptive sampling), set in `config.yaml`
+or the sample config:
+
+```yaml
+mode: wgs
+decision_tree:
+  gene_table: assets/gene_tables/<your_gene_table>.tsv   # required in WGS mode
+wgs:
+  regions: genes        # genes: whole genes +- gene_flank | exons: coding exons +-20 bp (faster)
+  gene_flank: 10000
+```
+
+Variants are called on the whole genome (DeepVariant and Clair3 on the GPU by default). The
+decision tree looks only at the genes of the gene table; for a broad diagnostic list use, for
+example, the PanelApp Australia Mendeliome green genes:
+
+```bash
+python3 scripts/panelapp_fetch.py --panel 137 --out assets/gene_tables/mendeliome_green.tsv   # Mendeliome
+```
+
+With `regions: genes`, intronic variants reach the tree only through SpliceAI or ClinVar; with
+`regions: exons`, deep intronic variants are not looked at. Structural variants are looked at over
+the whole genes with their flanks plus the ClinGen dosage regions in both settings.
+
+Calls made elsewhere can be reused with `start_from: vcf`: give `existing_bam`,
+`existing_clair3_vcf` and `existing_dv_vcf` (and, optionally, `existing_sniffles_vcf` and
+`existing_cutesv_vcf`). Their chromosome names must match the reference (`chr1` or `1`). SV phasing
+needs the supporting read names in the SV VCFs (Sniffles2 `--output-rnames`, cuteSV
+`--report_readid`, as the pipeline runs them).
 
 ## What the decision tree reports
 

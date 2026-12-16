@@ -1,5 +1,5 @@
 # =============================================================================
-# SignalScope v1.10.2 - site configuration (config.yaml)
+# SignalScope v1.11.0 - site configuration (config.yaml)
 #
 # Snakemake always reads this file first. Fill in the paths in sections 1-4 ONCE for your
 # server. Everything about one sample (its BAM, panel, sex, ...) goes in a separate sample
@@ -115,11 +115,9 @@ decision_tree:
   gnomad_remote: false         # true sends variant POSITIONS to the public gnomAD files: keep false for patients
   research_track: true         # false: leave out variants in genes outside the panel (no consent for such findings)
   sample_metadata: ''
-  report_version: "1.10.2"
 
-# Report header
+# Report header (the SignalScope version comes from scripts/signalscope_version.py)
 report:
-  version: '1.10.2'
   platform: ONT PromethION
   library: <library kit, e.g. SQK-NBD114.24>
   targeting: Adaptive sampling
@@ -135,38 +133,17 @@ igv:
   flank: 200
   memory: 4g
 
-# WGS mode only (not used for panels)
-clinical_filtering:
-  wgs:
-    max_population_af: 0.001
-    min_caller_support: 2
-    max_shortlist: 50
-    max_igv_screenshots: 30
+# WGS mode only (mode: wgs; not used for panels). decision_tree.gene_table is required in
+# WGS mode, for example the PanelApp Australia Mendeliome green genes (README "WGS mode").
+wgs:
+  regions: genes             # genes: whole genes +- gene_flank (as the panel BEDs) | exons: coding exons +-20 bp
+  gene_flank: 10000
 
-# Optional modules, off by default
-methylation:
-  enabled: false
-  modkit_bin: modkit
-  clinical_bed: assets/clinical_methylation_loci.bed
-  min_coverage: 5
-  variant_window: 500
+# Phasing is always on, inside the decision tree (WhatsHap 1.7 tested)
 phasing:
-  enabled: false             # WGS-only WhatsHap module; panel mode always phases in the decision tree (tree_phase)
-  whatshap_bin: whatshap     # full path if not on PATH (WhatsHap 1.7 tested); used by tree_phase (panel) and the WGS module
-# AlphaGenome (AVI): WGS mode only in this release. When enabled it SENDS VARIANTS to the
-# Google DeepMind AlphaGenome service; its terms of use exclude clinical use. Research use only.
-avi:
-  enabled: false
-  api_key_env: ALPHAGENOME_API_KEY
-  conda_env: alphagenome
-  max_workers: 4
+  whatshap_bin: whatshap     # full path if not on PATH
 
 # Testing on a small region
 test_mode: false
 test_region: ''
 test_bed: ''
-
-# Legacy shortlist inputs (Layer 2), not used when decision_tree.enabled is true
-gene_context_ref: assets/wgs_placeholders/empty_gene_context.tsv
-gene_features_ref: assets/wgs_placeholders/empty_gene_features.tsv
-exon_boundaries_ref: assets/wgs_placeholders/empty_exon_boundaries.tsv

@@ -1,5 +1,5 @@
 # =============================================================================
-# SignalScope — Panel-Agnostic Long-Read Sequencing Pipeline — Snakefile
+# SignalScope: Panel-Agnostic Long-Read Sequencing Pipeline: Snakefile
 #
 # Oxford Nanopore R10.4.1 / GRCh38 or T2T-CHM13 / Any gene panel
 #
@@ -13,45 +13,45 @@
 #
 # OUTPUT DIRECTORY LAYOUT PER SAMPLE
 # ------------------------------------
-#   raw/fastq/          — basecalled FASTQ (gzipped)
-#   alignments/         — sorted BAMs and indexes
-#   qc/                 — NanoPlot, flagstat, panel depth
-#   coverage/           — mosdepth outputs
+#   raw/fastq/         : basecalled FASTQ (gzipped)
+#   alignments/        : sorted BAMs and indexes
+#   qc/                : NanoPlot, flagstat, panel depth
+#   coverage/          : mosdepth outputs
 #   variants/
 #     small_variants/
-#       clair3/         — raw Clair3 output
-#       deepvariant/    — DeepVariant VCF
+#       clair3/        : raw Clair3 output
+#       deepvariant/   : DeepVariant VCF
 #     structural_variants/
-#       sniffles/       — Sniffles VCF.gz
+#       sniffles/      : Sniffles VCF.gz
 #   annotation/
-#     vcf_inputs/       — panel-filtered VCF ready for VEP
-#     vep/              — VEP TSV + stats
-#     tables/           — concordance tables
-#   logs/               — per-rule stdout and stderr logs
-#   tmp/                — intermediate files safe to leave
-#   run_metadata/       — software versions
+#     vcf_inputs/      : panel-filtered VCF ready for VEP
+#     vep/             : VEP TSV + stats
+#     tables/          : concordance tables
+#   logs/              : per-rule stdout and stderr logs
+#   tmp/               : intermediate files safe to leave
+#   run_metadata/      : software versions
 #
 # START MODES
 # -----------
 # The pipeline supports three entry points via config start_from:
-#   pod5  — runs Dorado then continues
-#   fastq — skips Dorado; reads from config["existing_fastq"]
-#   bam   — skips Dorado and alignment; reads from config["existing_bam"]
+#   pod5 : runs Dorado then continues
+#   fastq: skips Dorado; reads from config["existing_fastq"]
+#   bam  : skips Dorado and alignment; reads from config["existing_bam"]
 #
 # LAYER STATUS
 # ------------
-# Layer 1 (core):     ACTIVE — basecall/align/QC/Clair3
+# Layer 1 (core):     ACTIVE: basecall/align/QC/Clair3
 # Layer 2 (variant analysis): SNV/indel via Clair3 + DeepVariant; SV via Sniffles2 + CuteSV; per-class concordance
-# Layer 3 (clinical interpretation & reporting), panel mode: decision tree (triage tiers with evidence
-#   points, no ACMG class), SV dosage, exon coverage, IGV and HTML report -> rules/interpretation.smk.
-#   WGS mode uses the shortlist path (snv/indel/sv_process).
+# Layer 3 (interpretation & reporting): decision tree (triage tiers with evidence points, no ACMG
+#   class), SV dosage, exon coverage, IGV and HTML report -> rules/interpretation.smk. Panel mode: on
+#   the panel genes; WGS mode: on the genes of the gene table (decision_tree.gene_table, wgs.regions).
 #
 # USAGE
 # -----
-#   # Dry run first — always:
+#   # Dry run first: always:
 #   snakemake -n --reason --config sample=barcodeXX start_from=bam existing_bam=/abs/path/to.bam
 #
-#   # From existing BAM (most common — skip Dorado + alignment):
+#   # From existing BAM (most common: skip Dorado + alignment):
 #   snakemake --config sample=barcode06 start_from=bam \
 #       existing_bam=/abs/path/to/barcode06.primary.bam --cores 16
 #
@@ -69,7 +69,7 @@
 #   # Report/preview only (assumes all outputs already exist):
 #   snakemake --config sample=barcode06 start_from=bam \
 #       existing_bam=/abs/path/to/barcode06.primary.bam --cores 1 \
-#       --forcerun generate_report_html
+#       --forcerun tree_report_final
 #
 #   # DAG visualisation:
 #   snakemake --config sample=barcode06 start_from=bam \
@@ -144,7 +144,7 @@ if not SAMPLE:
 
 # --- Per-sample root directory -----------------------------------------------
 # Every output file is under SAMPLE_ROOT. This is the only directory the
-# pipeline writes to — pod5_pass/ is never touched.
+# pipeline writes to: pod5_pass/ is never touched.
 SAMPLE_ROOT = os.path.join(config["samples_root"], SAMPLE)
 
 # Sub-directories under SAMPLE_ROOT (using string constants for clarity)
@@ -208,7 +208,7 @@ _ref_mmi_cfg = config.get("ref_mmi", "")
 ALIGN_REF = _ref_mmi_cfg if (_ref_mmi_cfg and os.path.isfile(_ref_mmi_cfg)) else config["ref_fasta"]
 
 if ALIGN_REF == config["ref_fasta"]:
-    print(f"[INFO] MMI index not found or not set — aligning against ref_fasta")
+    print(f"[INFO] MMI index not found or not set: aligning against ref_fasta")
 else:
     print(f"[INFO] Using MMI index: {ALIGN_REF}")
 
@@ -216,7 +216,7 @@ else:
 START_FROM = config.get("start_from", "pod5")
 
 if START_FROM not in ("pod5", "fastq", "bam", "vcf"):
-    raise ValueError(f"start_from must be 'pod5', 'fastq', or 'bam' — got '{START_FROM}'")
+    raise ValueError(f"start_from must be 'pod5', 'fastq', 'bam' or 'vcf': got '{START_FROM}'")
 
 # Validate required paths for each mode
 if START_FROM == "fastq":
@@ -240,10 +240,28 @@ if START_FROM == "vcf":
     for _k in ["existing_clair3_vcf", "existing_dv_vcf"]:
         if not config.get(_k, ""):
             raise ValueError(f"start_from=vcf requires {_k}")
+    # the given VCFs must name chromosomes as the reference does (chr1 vs 1): otherwise every
+    # region filter returns nothing and the run looks clean but has no variants
+    import gzip as _gz_vcf
+    _fai_names = set()
+    if _os.path.isfile(config["ref_fasta"] + ".fai"):
+        _fai_names = {l.split("\t")[0] for l in open(config["ref_fasta"] + ".fai")}
+    for _k in ["existing_clair3_vcf", "existing_dv_vcf", "existing_sniffles_vcf", "existing_cutesv_vcf"]:
+        _v = config.get(_k, "")
+        if not _v or not _fai_names:
+            continue
+        if not _os.path.isfile(_v):
+            raise ValueError(f"{_k} not found: {_v}")
+        with _gz_vcf.open(_v, "rt") as _fh:
+            _first = next((l.split("\t", 1)[0] for l in _fh if not l.startswith("#")), None)
+        if _first is not None and _first not in _fai_names:
+            raise ValueError(f"[ERROR] {_k}: chromosome '{_first}' is not in the reference ({config['ref_fasta']}). "
+                             "Rename the chromosomes to the reference style first, e.g. "
+                             "bcftools annotate --rename-chrs <map file> (chr1 -> 1).")
 
 print(f"[INFO] start_from={START_FROM}  sample={SAMPLE}")
 
-# ── Sequencing summary — optional (SignalScope v3) ───────────────────────
+# ── Sequencing summary: optional (SignalScope v3) ───────────────────────
 # ── VEP cache completeness check ─────────────────────────────────────────────
 # Prevents the "cache extracted but incomplete" failure (e.g. interrupted tar):
 # VEP silently drops variants on missing chromosomes, causing cryptic downstream
@@ -305,21 +323,15 @@ DV_GPU = use_gpu("deepvariant")
 CLAIR3_GPU = use_gpu("clair3")
 print(f"[INFO] DeepVariant on {'GPU' if DV_GPU else 'CPU'}, Clair3 on {'GPU' if CLAIR3_GPU else 'CPU'}")
 
-# WGS-specific filtering overrides (fall back to panel defaults)
-_cf = config.get("clinical_filtering", {})
-_wgs_cf = _cf.get("wgs", {})
-if MODE == "wgs":
-    EFF_MAX_AF           = _wgs_cf.get("max_population_af", _cf.get("max_population_af", 0.001))
-    EFF_MIN_CALLERS      = _wgs_cf.get("min_caller_support", _cf.get("min_caller_support", 2))
-    EFF_MAX_SHORTLIST    = _wgs_cf.get("max_shortlist", 50)
-    EFF_MAX_IGV          = _wgs_cf.get("max_igv_screenshots", 30)
-    print(f"[INFO] WGS filtering: max_af={EFF_MAX_AF}, min_callers={EFF_MIN_CALLERS}, "
-          f"max_shortlist={EFF_MAX_SHORTLIST}, max_igv={EFF_MAX_IGV}")
-else:
-    EFF_MAX_AF           = _cf.get("max_population_af", 0.01)
-    EFF_MIN_CALLERS      = _cf.get("min_caller_support", 1)
-    EFF_MAX_SHORTLIST    = 0    # unlimited for panel
-    EFF_MAX_IGV          = 0    # unlimited for panel
+# Every mode goes through the decision tree (rules/interpretation.smk). Settings of modules that
+# are not part of this release stop the run instead of being ignored.
+if not (config.get("decision_tree", {}) or {}).get("enabled", True):
+    raise ValueError("[ERROR] decision_tree.enabled: false is not supported: every SignalScope run goes "
+                     "through the decision tree. Remove the setting or set it to true.")
+_off = [k for k in ("avi", "methylation", "phasing") if (config.get(k) or {}).get("enabled", False)]
+if _off:
+    raise ValueError("[ERROR] %s: not available in this version (phasing is always on, inside the decision "
+                     "tree). Set %s to false." % (", ".join(_off), " and ".join(k + ".enabled" for k in _off)))
 
 # --- Active BED --------------------------------------------------------------
 TEST_MODE  = config.get("test_mode", False)
@@ -327,6 +339,45 @@ ACTIVE_BED = config["test_bed"] if TEST_MODE else config.get("panel_bed", "") or
 if MODE == "wgs":
     ACTIVE_BED = []
 WGS_FALLBACK_BED = _os.path.join(_os.path.dirname(workflow.snakefile), "assets", "wgs_placeholders", "whole_genome.bed") if MODE == "wgs" else ""
+
+# --- WGS mode: target regions of the decision tree ----------------------------
+# Variants are called on the whole genome; the decision tree looks at the genes of the gene
+# table (decision_tree.gene_table, required in WGS mode). wgs.regions sets which part of them:
+#   genes: whole genes +- wgs.gene_flank bp (default 10 kb, as the panel BEDs), intronic variants
+#          reach the tree through SpliceAI or ClinVar
+#   exons: coding exons +- 20 bp (faster; deep intronic variants are not looked at)
+# SVs: whole genes +- flank plus the ClinGen dosage regions, in both settings.
+# The BEDs are built by rule wgs_target_beds and then used where a panel run uses its panel BED.
+_dt_cfg   = config.get("decision_tree", {}) or {}
+WGS_CFG   = config.get("wgs", {}) or {}
+WGS_TREE  = MODE == "wgs"
+WGS_REGIONS = str(WGS_CFG.get("regions", "genes")).strip().lower()
+WGS_FLANK   = int(WGS_CFG.get("gene_flank", 10000))
+if WGS_REGIONS not in ("genes", "exons"):
+    raise ValueError(f"[ERROR] wgs.regions must be genes or exons, not '{WGS_REGIONS}'")
+if WGS_TREE and not (_dt_cfg.get("gene_table") or ""):
+    raise ValueError("[ERROR] WGS mode needs decision_tree.gene_table: the genes the decision tree looks at "
+                     "(e.g. PanelApp Australia Mendeliome green genes, see README 'WGS mode')")
+_wgs_tdir      = _os.path.join(config["samples_root"], SAMPLE, "interpretation", "targets")
+WGS_GENE_BED   = _os.path.join(_wgs_tdir, f"{SAMPLE}.wgs_genes.bed")    # whole genes +- flank: coverage, reads
+WGS_SMALL_BED  = _os.path.join(_wgs_tdir, f"{SAMPLE}.wgs_small.bed")    # small variants (genes or exons)
+WGS_SV_BED     = _os.path.join(_wgs_tdir, f"{SAMPLE}.wgs_sv.bed")       # SVs: genes +- flank + ClinGen regions
+if WGS_TREE:
+    print(f"[INFO] WGS decision tree: gene table {_dt_cfg.get('gene_table')}, regions = "
+          + (f"whole genes +-{WGS_FLANK} bp" if WGS_REGIONS == "genes" else "coding exons +-20 bp"))
+
+# BEDs the filter, coverage and read-selection rules use: the panel BED in panel mode, the
+# gene-table BEDs in WGS mode.
+if MODE == "panel":
+    FILTER_BED_SMALL = config.get("panel_bed", "") or []
+    FILTER_BED_SV    = config.get("panel_bed", "") or []
+    TARGET_BED_READS = config.get("panel_bed", "") or []
+    REPORT_BED_EFF   = config.get("report_bed", "") or []
+else:
+    FILTER_BED_SMALL = WGS_SMALL_BED
+    FILTER_BED_SV    = WGS_SV_BED
+    TARGET_BED_READS = WGS_GENE_BED
+    REPORT_BED_EFF   = WGS_GENE_BED
 
 # --- Ensure the panel BED is contig-order + coordinate sorted (robustness) ---
 # An unsorted BED can cause Clair3 to silently return zero candidates on some
@@ -362,14 +413,14 @@ if ACTIVE_BED and _os.path.isfile(ACTIVE_BED) and _os.path.isfile(_active_fai):
     ACTIVE_BED = _sorted_active_bed
     print(f"[INFO] Panel BED harmonised + sorted -> {ACTIVE_BED}")
 elif MODE == "wgs":
-    print("[INFO] WGS mode — no panel BED to sort")
+    print("[INFO] WGS mode: no panel BED to sort")
 elif not _os.path.isfile(_active_fai):
     print(f"[WARN] {_active_fai} not found - using panel BED unsorted (Clair3 may miss contigs)")
 else:
     print(f"[WARN] Panel BED not found: {ACTIVE_BED}")
 
 if TEST_MODE:
-    print(f"[INFO] test_mode=true — region={config['test_region']}  BED={ACTIVE_BED}")
+    print(f"[INFO] test_mode=true: region={config['test_region']}  BED={ACTIVE_BED}")
 
 # --- Canonical file paths ----------------------------------------------------
 # Defined once here. Rules refer to these constants, not f-strings inline.
@@ -382,9 +433,6 @@ BAM_PRI      = os.path.join(ALIGN_DIR, f"{SAMPLE}.primary.bam")
 SNIFFLES_VCF_PANEL = os.path.join(
     config["samples_root"], SAMPLE,
     "variants", "structural_variants", "sniffles", f"{SAMPLE}.sniffles.panel.vcf.gz"
-)
-SNIFFLES_VEP_TSV = os.path.join(
-    config["samples_root"], SAMPLE, "annotation", "vep", f"{SAMPLE}.sniffles.vep.tsv"
 )
 BAM_PRI_BAI  = os.path.join(ALIGN_DIR, f"{SAMPLE}.primary.bam.bai")
 # BAM used as input to all variant callers: the primary BAM.
@@ -405,7 +453,7 @@ MOSDEPTH_SUMMARY = os.path.join(COV_DIR, f"{SAMPLE}.mosdepth.summary.txt")
 MOSDEPTH_GLOBAL  = os.path.join(COV_DIR, f"{SAMPLE}.mosdepth.global.dist.txt")
 MOSDEPTH_REGION  = os.path.join(COV_DIR, f"{SAMPLE}.mosdepth.region.dist.txt")
 MOSDEPTH_BED_GZ  = os.path.join(COV_DIR, f"{SAMPLE}.regions.bed.gz")
-# REPORT mosdepth output — uses REPORT BED (COL4A3 and COL4A4 separate)
+# REPORT mosdepth output: uses REPORT BED (COL4A3 and COL4A4 separate)
 MOSDEPTH_REPORT_BED_GZ = os.path.join(COV_DIR, f"{SAMPLE}.mosdepth_report.regions.bed.gz")
 MOSDEPTH_BED_CSI = os.path.join(COV_DIR, f"{SAMPLE}.regions.bed.gz.csi")
 
@@ -425,15 +473,11 @@ DV_VCF_GZ        = os.path.join(DEEPVARIANT_DIR, f"{SAMPLE}.deepvariant.vcf.gz")
 DV_VCF_TBI       = os.path.join(DEEPVARIANT_DIR, f"{SAMPLE}.deepvariant.vcf.gz.tbi")
 DV_VCF_PANEL     = os.path.join(VCF_IN_DIR,      f"{SAMPLE}.deepvariant.panel.vcf.gz")
 DV_VCF_PANEL_TBI = os.path.join(VCF_IN_DIR,      f"{SAMPLE}.deepvariant.panel.vcf.gz.tbi")
-DV_VEP_TSV       = os.path.join(VEP_DIR,         f"{SAMPLE}.deepvariant.vep.tsv")
-DV_VEP_STATS     = os.path.join(VEP_DIR,         f"{SAMPLE}.deepvariant.vep_stats.html")
 
 
 CONCORDANCE_TSV  = os.path.join(TABLES_DIR, f"{SAMPLE}.caller_concordance.tsv")
 CONCORDANCE_SUMM = os.path.join(TABLES_DIR, f"{SAMPLE}.concordance_summary.txt")
 
-VEP_TSV          = os.path.join(VEP_DIR, f"{SAMPLE}.clair3.vep.tsv")
-VEP_STATS        = os.path.join(VEP_DIR, f"{SAMPLE}.clair3.vep_stats.html")
 
 VERSIONS_TXT     = os.path.join(META_DIR, "software_versions.txt")
 
@@ -458,18 +502,12 @@ SHARED_TARGETS_TSV   = os.path.join(REPORT_DATA_DIR, f"{SAMPLE}.shared_targets.t
 QC_THRESHOLDS_PNG  = os.path.join(REPORT_PLOT_DIR,  f"{SAMPLE}.qc_thresholds.png")
 REPORT_HTML        = os.path.join(REPORT_DIR, "html", f"{SAMPLE}.report.html")
 
-# Logo — embedded in report header if file exists at this path
+# Logo: embedded in report header if file exists at this path
 LOGO_PATH = os.path.join(REPORT_DIR, "logo",
                 config.get("report", {}).get("logo_filename", "SignalScope_logo.png"))
 
-# SNV report sub-directory and output files
-REPORT_SNV_DIR      = os.path.join(REPORT_DIR, "snv")
-SNV_SUMMARY         = os.path.join(REPORT_SNV_DIR, f"{SAMPLE}.snv.summary.tsv")
-SNV_CLINVAR_SUMM    = os.path.join(REPORT_SNV_DIR, f"{SAMPLE}.snv.clinvar_summary.normalized.tsv")
-SNV_SHORTLIST_CTX   = os.path.join(REPORT_SNV_DIR,
-                          f"{SAMPLE}.snv.shortlist.with_gene_context.header.tsv")
 
-# IGV screenshots — manifest TSV (base64 PNGs), embedded in the HTML report
+# IGV screenshots: manifest TSV (base64 PNGs), embedded in the HTML report
 IGV_DIR          = os.path.join(REPORT_DIR, "igv")
 IGV_MANIFEST     = os.path.join(IGV_DIR, f"{SAMPLE}.igv_manifest.tsv")
 
@@ -479,29 +517,6 @@ TARGETED_BAI       = os.path.join(QC_DIR, "targeted", f"{SAMPLE}.targeted.bam.ba
 TARGETED_NANOSTATS = os.path.join(QC_DIR, "targeted", "nanoplot", f"{SAMPLE}_NanoStats.txt")
 SEQ_PERF_TSV       = os.path.join(REPORT_DATA_DIR, f"{SAMPLE}.sequencing_performance.tsv")
 TOOL_VERSIONS_TSV  = os.path.join(REPORT_DATA_DIR, f"{SAMPLE}.tool_versions.tsv")
-
-# AVI annotation sentinel (written by annotate_avi; consumed by report rules)
-AVI_ENABLED = config.get("avi", {}).get("enabled", False) and MODE == "wgs"
-AVI_SENTINEL = os.path.join(REPORT_DATA_DIR, f"{SAMPLE}.avi_annotated.done") if AVI_ENABLED else []
-
-# Methylation module (modkit pileup + clinical screening)
-_meth_cfg = config.get("methylation", {})
-METH_ENABLED = _meth_cfg.get("enabled", False) and MODE == "wgs"
-METH_DIR = os.path.join(SAMPLE_ROOT, "methylation")
-METH_BEDMETHYL = os.path.join(METH_DIR, f"{SAMPLE}.cpg.combined.bed.gz")
-METH_BEDMETHYL_TBI = METH_BEDMETHYL + ".tbi"
-METH_CLINICAL_TSV = os.path.join(REPORT_DATA_DIR, f"{SAMPLE}.clinical_methylation.tsv")
-METH_SENTINEL = os.path.join(REPORT_DATA_DIR, f"{SAMPLE}.meth_annotated.done") if METH_ENABLED else []
-
-# WhatsHap phasing module
-_phase_cfg = config.get("phasing", {})
-PHASE_ENABLED = _phase_cfg.get("enabled", False) and MODE == "wgs"
-PHASE_DIR = os.path.join(SAMPLE_ROOT, "phasing")
-PHASED_VCF = os.path.join(PHASE_DIR, f"{SAMPLE}.phased.vcf.gz")
-PHASE_STATS = os.path.join(PHASE_DIR, f"{SAMPLE}.phase_stats.tsv")
-COMPOUND_HETS_TSV = os.path.join(REPORT_DATA_DIR, f"{SAMPLE}.compound_hets.tsv")
-PHASE_SENTINEL = os.path.join(REPORT_DATA_DIR, f"{SAMPLE}.phase_annotated.done") if PHASE_ENABLED else []
-
 
 # =============================================================================
 # HELPER: create_sample_dirs
@@ -545,7 +560,7 @@ def get_all_sample_dirs(sample_root):
 
 
 # =============================================================================
-# RULE ALL — Active pipeline targets
+# RULE ALL: Active pipeline targets
 #
 # All layers are active: core processing, variant analysis, and clinical interpretation/reporting.
 #
@@ -554,13 +569,6 @@ def get_all_sample_dirs(sample_root):
 #   fastq → FASTQ_GZ is a symlink/copy created by the handoff rule
 #   bam   → BAM_PRI is handed off directly; FASTQ_GZ is not required
 #
-# Note on ancient() inputs in generate_report_html:
-#   SNV outputs (snv_summary, snv_clinvar, snv_shortlist),
-#   seq_perf_tsv, and tool_versions_tsv are declared with ancient().
-#   This means if those files already exist, running --forcerun generate_report_html
-#   will NOT re-trigger snv_process, build_sequencing_performance, or
-#   record_tool_versions. This allows safe report previewing without
-#   rerunning expensive variant callers or targeted BAM analysis.
 # =============================================================================
 
 # Pre-compute start-mode-dependent targets so rule all contains only plain names
@@ -580,22 +588,15 @@ _ALL_TARGETS = [
     CLAIR3_VCF_TBI,
     DV_VCF_GZ,
     DV_VCF_TBI,
-    DV_VEP_TSV,
-    DV_VEP_STATS,
     SNIFFLES_VCF,
     SNIFFLES_TBI,
     CONCORDANCE_TSV,
     CONCORDANCE_SUMM,
-    VEP_TSV,
-    VEP_STATS,
     COV_PLOT,
     RUN_SUMMARY_TSV,
     RUN_SUMMARY_DISP,
     REPORT_HTML,
     IGV_MANIFEST,
-    SNV_SUMMARY,
-    SNV_CLINVAR_SUMM,
-    SNV_SHORTLIST_CTX,
     SEQ_PERF_TSV,
     TOOL_VERSIONS_TSV,
 ]
@@ -622,20 +623,11 @@ if MODE == "panel":
         SHARED_TARGETS_TSV,
     ]
 
-# WGS-only optional modules
-if AVI_ENABLED:
-    _ALL_TARGETS.append(AVI_SENTINEL)
-if METH_ENABLED:
-    _ALL_TARGETS.extend([METH_BEDMETHYL, METH_CLINICAL_TSV, METH_SENTINEL])
-if PHASE_ENABLED:
-    _ALL_TARGETS.extend([PHASED_VCF, PHASE_STATS, COMPOUND_HETS_TSV, PHASE_SENTINEL])
 
-# Layer 3, panel mode: decision tree, SV prioritisation and report
+# Layer 3: decision tree, SV prioritisation and report (panel and WGS mode)
 include: "rules/interpretation_paths.smk"
 _ALL_TARGETS.append(MODEL_CHECK)
-if TREE_ENABLED:
-    _ALL_TARGETS = [t for t in _ALL_TARGETS if t not in OLD_SHORTLIST_TARGETS] + \
-                   [t for t in TREE_TARGETS if t not in _ALL_TARGETS]
+_ALL_TARGETS += [t for t in TREE_TARGETS if t not in _ALL_TARGETS]
 
 rule all:
     input: _ALL_TARGETS
@@ -643,14 +635,14 @@ rule all:
 
 
 # =============================================================================
-# LAYER 1 — CORE PIPELINE
+# LAYER 1: CORE PIPELINE
 # =============================================================================
 
 # -----------------------------------------------------------------------------
 # Rule: create_sample_structure
 #
 # Creates the full directory skeleton for this sample before anything else runs.
-# This is a lightweight rule — it touches a sentinel file so Snakemake can
+# This is a lightweight rule: it touches a sentinel file so Snakemake can
 # track it as a dependency.
 # -----------------------------------------------------------------------------
 rule create_sample_structure:
@@ -673,7 +665,7 @@ rule create_sample_structure:
 
 
 # =============================================================================
-# INPUT SOURCE RULES — mutually exclusive by START_FROM
+# INPUT SOURCE RULES: mutually exclusive by START_FROM
 #
 # Each output path has exactly ONE rule that can produce it.
 # Only the block matching START_FROM is parsed into the DAG.
@@ -693,7 +685,7 @@ if START_FROM == "pod5":
     # Rule: dorado_basecall  [active only when start_from=pod5]
     #
     # Runs Dorado SUP on all POD5 files for this barcode.
-    # Pipes stdout through gzip — no intermediate uncompressed file written.
+    # Pipes stdout through gzip: no intermediate uncompressed file written.
     # Chemistry confirmed: dna_r10.4.1_e8.2_400bps_sup@v4.2.0
     # -------------------------------------------------------------------------
     rule dorado_basecall:
@@ -734,7 +726,7 @@ if START_FROM == "pod5":
             """
 
     # -------------------------------------------------------------------------
-    # Rule: align  [pod5 variant — input is dorado output]
+    # Rule: align  [pod5 variant: input is dorado output]
     # -------------------------------------------------------------------------
     rule align:
         input:
@@ -851,12 +843,12 @@ elif START_FROM == "fastq":
             SOURCE="{input.existing_fq}"
 
             if [[ "$SOURCE" == *.fastq.gz ]]; then
-                # Already gzipped — symlink directly, no data movement
+                # Already gzipped: symlink directly, no data movement
                 echo "  action : symlink (.fastq.gz source)" >> {log.out}
                 ln -sf "$SOURCE" {output.fastq_gz}
 
             elif [[ "$SOURCE" == *.fastq ]]; then
-                # Plain FASTQ — compress into canonical location
+                # Plain FASTQ: compress into canonical location
                 # Original file is left untouched
                 echo "  action : gzip (.fastq source)" >> {log.out}
                 gzip -c "$SOURCE" > {output.fastq_gz} 2>> {log.err}
@@ -873,7 +865,7 @@ elif START_FROM == "fastq":
             """
 
     # -------------------------------------------------------------------------
-    # Rule: align  [fastq variant — input is the handed-off FASTQ symlink]
+    # Rule: align  [fastq variant: input is the handed-off FASTQ symlink]
     # -------------------------------------------------------------------------
     rule align:
         input:
@@ -987,7 +979,8 @@ elif START_FROM == "bam":
         output:
             bam = os.path.join(config["samples_root"], "{sample}", "alignments", "{sample}.primary.bam")
         params:
-            samtools = SAMTOOLS
+            samtools = SAMTOOLS,
+            wgs      = "yes" if MODE == "wgs" else "no"
         log:
             out = os.path.join(config["samples_root"], "{sample}", "logs", "filter_primary.stdout.log"),
             err = os.path.join(config["samples_root"], "{sample}", "logs", "filter_primary.stderr.log")
@@ -996,7 +989,14 @@ elif START_FROM == "bam":
             """
             set -euo pipefail
             echo "filter_primary started" > {log.out}
-            {params.samtools} view -@ {threads} -b {input.bam} 2>> {log.err} | {params.samtools} sort -@ {threads} -o {output.bam} 2>> {log.err}
+            # a BAM already sorted by coordinate is linked, not copied (a 30x genome is ~80 GB)
+            HD=$({params.samtools} view -H {input.bam} 2>> {log.err} | grep -m1 "^@HD" || true)
+            if [ "{params.wgs}" = "yes" ] && echo "$HD" | grep -q "SO:coordinate"; then
+                ln -sf $(realpath {input.bam}) {output.bam}
+                echo "  input sorted by coordinate ($HD): linked" >> {log.out}
+            else
+                {params.samtools} view -@ {threads} -b {input.bam} 2>> {log.err} | {params.samtools} sort -@ {threads} -o {output.bam} 2>> {log.err}
+            fi
             echo "filter_primary complete" >> {log.out}
             """
 
@@ -1036,7 +1036,7 @@ elif START_FROM == "vcf":
             """
 
 # =============================================================================
-# SHARED RULES — active for all start modes that produce a BAM
+# SHARED RULES: active for all start modes that produce a BAM
 # =============================================================================
 
 # -----------------------------------------------------------------------------
@@ -1151,9 +1151,9 @@ rule nanoplot_qc:
 # Rule: basic_qc
 #
 # Three alignment QC checks from one rule (all share the same BAM):
-#   1. flagstat    — overall alignment statistics
-#   2. panel_reads — reads overlapping the CKD panel BED
-#   3. depth_summ  — mean and max depth across panel positions
+#   1. flagstat   : overall alignment statistics
+#   2. panel_reads: reads overlapping the CKD panel BED
+#   3. depth_summ : mean and max depth across panel positions
 # -----------------------------------------------------------------------------
 if MODE == "wgs":
     rule basic_qc:
@@ -1316,63 +1316,47 @@ else:
 # -----------------------------------------------------------------------------
 # Rule: mosdepth_coverage_report
 # Panel mode: second mosdepth run with REPORT BED (separate COL4A3/COL4A4).
-# WGS mode: skipped (outputs are placeholders pointing to the main mosdepth).
+# WGS mode: the same, with the gene regions of the gene table.
 # -----------------------------------------------------------------------------
-if MODE == "wgs":
-    rule mosdepth_coverage_report:
-        input:
-            summary_main = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth.summary.txt")
-        output:
-            summary = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.mosdepth.summary.txt"),
-            global_ = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.mosdepth.global.dist.txt"),
-            region  = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.mosdepth.region.dist.txt"),
-            bed_gz  = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.regions.bed.gz"),
-            bed_csi = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.regions.bed.gz.csi")
-        shell:
-            """
-            cp {input.summary_main} {output.summary}
-            touch {output.global_} {output.region} {output.bed_gz} {output.bed_csi}
-            """
-else:
-    rule mosdepth_coverage_report:
-        input:
-            bam = BAM_PRI,
-            bai = BAM_PRI_BAI,
-            bed = config.get("report_bed","") if config.get("report_bed","") else []
-        output:
-            summary = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.mosdepth.summary.txt"),
-            global_ = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.mosdepth.global.dist.txt"),
-            region  = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.mosdepth.region.dist.txt"),
-            bed_gz  = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.regions.bed.gz"),
-            bed_csi = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.regions.bed.gz.csi"),
-            per_base = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.per-base.bed.gz")
-        params:
-            mosdepth = MOSDEPTH,
-            prefix   = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report")
-        log:
-            out = os.path.join(config["samples_root"], "{sample}", "logs", "mosdepth_report.stdout.log"),
-            err = os.path.join(config["samples_root"], "{sample}", "logs", "mosdepth_report.stderr.log")
-        threads: config["threads"]
-        shell:
-            """
-        set -euo pipefail
-
-        mkdir -p $(dirname {params.prefix})
-
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] mosdepth_coverage_report started" > {log.out}
-        echo "  BAM    : {input.bam}"     >> {log.out}
-        echo "  prefix : {params.prefix}" >> {log.out}
-        echo "  BED    : {input.bed}"     >> {log.out}
-
-        {params.mosdepth} \
-            --by {input.bed} \
-            --threads {threads} \
-            {params.prefix} \
-            {input.bam} \
-            > {log.out} 2>> {log.err}
-
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] mosdepth_coverage_report complete" >> {log.out}
+rule mosdepth_coverage_report:
+    input:
+        bam = BAM_PRI,
+        bai = BAM_PRI_BAI,
+        bed = REPORT_BED_EFF
+    output:
+        summary = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.mosdepth.summary.txt"),
+        global_ = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.mosdepth.global.dist.txt"),
+        region  = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.mosdepth.region.dist.txt"),
+        bed_gz  = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.regions.bed.gz"),
+        bed_csi = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.regions.bed.gz.csi"),
+        per_base = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report.per-base.bed.gz")
+    params:
+        mosdepth = MOSDEPTH,
+        prefix   = os.path.join(config["samples_root"], "{sample}", "coverage", "{sample}.mosdepth_report")
+    log:
+        out = os.path.join(config["samples_root"], "{sample}", "logs", "mosdepth_report.stdout.log"),
+        err = os.path.join(config["samples_root"], "{sample}", "logs", "mosdepth_report.stderr.log")
+    threads: config["threads"]
+    shell:
         """
+    set -euo pipefail
+
+    mkdir -p $(dirname {params.prefix})
+
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] mosdepth_coverage_report started" > {log.out}
+    echo "  BAM    : {input.bam}"     >> {log.out}
+    echo "  prefix : {params.prefix}" >> {log.out}
+    echo "  BED    : {input.bed}"     >> {log.out}
+
+    {params.mosdepth} \
+        --by {input.bed} \
+        --threads {threads} \
+        {params.prefix} \
+        {input.bam} \
+        > {log.out} 2>> {log.err}
+
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] mosdepth_coverage_report complete" >> {log.out}
+    """
 
 
 # -----------------------------------------------------------------------------
@@ -1545,7 +1529,7 @@ rule clair3_call:
 # Rule: panel_filter_clair3
 #
 # Restricts Clair3 VCF to panel BED regions.
-# Output goes to annotation/vcf_inputs/ — the authoritative input for VEP.
+# Output goes to annotation/vcf_inputs/: the authoritative input for VEP.
 # Always uses full panel_bed (not ACTIVE_BED) so test-mode runs are filtered
 # to the real panel, not the test region.
 # -----------------------------------------------------------------------------
@@ -1554,7 +1538,7 @@ rule clair3_call:
 rule panel_filter_clair3:
     input:
         vcf = CLAIR3_VCF_RAW,
-        bed = config.get("panel_bed", "") or [] if MODE == "panel" else []
+        bed = FILTER_BED_SMALL
     output:
         vcf = os.path.join(
             config["samples_root"], "{sample}",
@@ -1598,7 +1582,7 @@ rule panel_filter_clair3:
 #
 # Calls structural variants using CuteSV 2.1.3 (settings: config 'cutesv' block).
 # Run genome-wide on the primary BAM, then filtered to panel BED.
-# FORMAT: GT:DR:DV:PL:GQ — proper genotype and read support fields.
+# FORMAT: GT:DR:DV:PL:GQ: proper genotype and read support fields.
 # Self-filters low-confidence calls with q5 flag.
 # Replaces SVIM which lacked FORMAT columns (GT=N/A, depth=0).
 # =============================================================================
@@ -1611,7 +1595,7 @@ rule sniffles_call:
     input:
         bam = BAM_FOR_CALLING,
         bai = BAM_FOR_CALLING_BAI,
-        bed = config.get("panel_bed","") if config.get("panel_bed","") else []
+        bed = FILTER_BED_SV
     output:
         vcf_gz = os.path.join(
             config["samples_root"], "{sample}",
@@ -1652,7 +1636,12 @@ rule sniffles_call:
             mkdir -p $(dirname {output.vcf_gz})
             ln -sf $(realpath {params.existing_vcf}) {output.vcf_gz}
             [ -f "{params.existing_vcf}.tbi" ] && ln -sf $(realpath {params.existing_vcf}.tbi) {output.tbi} || tabix -p vcf {output.vcf_gz}
-            cp {output.vcf_gz} {output.panel} && tabix -p vcf {output.panel}
+            if [ -n "{input.bed}" ]; then
+                {params.bcftools} view --regions-file {input.bed} {output.vcf_gz} -O z -o {output.panel} 2>> {log.err}
+            else
+                cp {output.vcf_gz} {output.panel}
+            fi
+            tabix -f -p vcf {output.panel}
             echo "  symlinked from {params.existing_vcf}" >> {log.out}
             exit 0
         fi
@@ -1691,7 +1680,7 @@ rule cutesv_call:
         bam = BAM_FOR_CALLING,
         bai = BAM_FOR_CALLING_BAI,
         ref = config["ref_fasta"],
-        bed = config.get("panel_bed","") if config.get("panel_bed","") else []
+        bed = FILTER_BED_SV
     output:
         vcf_gz    = os.path.join(config["samples_root"], "{sample}", "variants", "structural_variants", "cutesv", "{sample}.cutesv.vcf.gz"),
         tbi       = os.path.join(config["samples_root"], "{sample}", "variants", "structural_variants", "cutesv", "{sample}.cutesv.vcf.gz.tbi"),
@@ -1721,6 +1710,20 @@ rule cutesv_call:
         mkdir -p {params.workdir}
 
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] cutesv_call started" > {log.out}
+        # start_from: vcf with existing_cutesv_vcf: use the given calls, filtered like new ones
+        if [ -n "{params.existing_vcf}" ]; then
+            mkdir -p $(dirname {output.vcf_gz})
+            ln -sf $(realpath {params.existing_vcf}) {output.vcf_gz}
+            [ -f "{params.existing_vcf}.tbi" ] && ln -sf $(realpath {params.existing_vcf}.tbi) {output.tbi} || tabix -p vcf {output.vcf_gz}
+            if [ -n "{input.bed}" ]; then
+                {params.bcftools} view --regions-file {input.bed} --apply-filters PASS {output.vcf_gz} -O z -o {output.panel} 2>> {log.err}
+            else
+                {params.bcftools} view --apply-filters PASS {output.vcf_gz} -O z -o {output.panel} 2>> {log.err}
+            fi
+            tabix -f -p vcf {output.panel}
+            echo "  symlinked from {params.existing_vcf}" >> {log.out}
+            exit 0
+        fi
         echo "  sample : {wildcards.sample}" >> {log.out}
         echo "  BAM    : {input.bam}"        >> {log.out}
 
@@ -1761,7 +1764,7 @@ rule cutesv_call:
 rule caller_concordance:
     input:
         clair3   = CLAIR3_VCF_PANEL,
-        deepvariant = DV_VCF_PANEL   # panel-filtered — matches Clair3 scope
+        deepvariant = DV_VCF_PANEL   # panel-filtered: matches Clair3 scope
     output:
         table   = os.path.join(
             config["samples_root"], "{sample}", "annotation", "tables",
@@ -1793,8 +1796,8 @@ rule caller_concordance:
             2>> {log.err}
 
         # bcftools isec layout:
-        #   0000.vcf — Clair3 private
-        #   0002.vcf — Clair3 records at shared sites
+        #   0000.vcf: Clair3 private
+        #   0002.vcf: Clair3 records at shared sites
 
         CLAIR3_TOTAL=$(zcat {input.clair3}   | grep -vc '^#' || echo 0)
         DV_TOTAL=$(zcat {input.deepvariant} | grep -vc '^#' || echo 0)
@@ -1803,7 +1806,7 @@ rule caller_concordance:
         DV_ONLY=$(grep -vc '^#' $TMPDIR/0001.vcf || echo 0)
 
         {{
-            echo "# Caller concordance — {wildcards.sample}"
+            echo "# Caller concordance: {wildcards.sample}"
             echo "Clair3_total    $CLAIR3_TOTAL"
             echo "DeepVariant_total  $DV_TOTAL"
             echo "Shared          $SHARED"
@@ -1832,120 +1835,15 @@ rule caller_concordance:
 
 
 # =============================================================================
-# LAYER 3 — CLINICAL INTERPRETATION & REPORTING
-# VEP annotation, ACMG/AMP classification, variant shortlisting, and HTML report.
+# LAYER 3: INTERPRETATION & REPORTING
+# Every mode goes through the decision tree: rules/interpretation.smk (included at the end).
 # =============================================================================
-
-# -----------------------------------------------------------------------------
-# Rule: vep_annotate
-#
-# Annotates the panel-filtered Clair3 VCF using Ensembl VEP offline.
-# Output is tab-separated, one row per transcript per variant.
-# Transcript selection and consequence prioritisation happen downstream in snv_process.
-# -----------------------------------------------------------------------------
-rule vep_annotate:
-    input:
-        vcf = CLAIR3_VCF_PANEL,
-        ref = config["ref_fasta"]
-    output:
-        tsv   = os.path.join(
-            config["samples_root"], "{sample}", "annotation", "vep",
-            "{sample}.clair3.vep.tsv"
-        ),
-        stats = os.path.join(
-            config["samples_root"], "{sample}", "annotation", "vep",
-            "{sample}.clair3.vep_stats.html"
-        )
-    params:
-        vep      = VEP,
-        cache    = config["vep"]["cache"],
-        plugins  = config["vep"]["plugins"],
-        assembly = config["vep"]["assembly"],
-        flags    = config["vep"]["extra_flags"]
-    log:
-        out = os.path.join(config["samples_root"], "{sample}", "logs", "vep.stdout.log"),
-        err = os.path.join(config["samples_root"], "{sample}", "logs", "vep.stderr.log")
-    shell:
-        """
-        set -euo pipefail
-
-        mkdir -p $(dirname {output.tsv})
-
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] vep_annotate started" > {log.out}
-        echo "  input  : {input.vcf}"    >> {log.out}
-        echo "  cache  : {params.cache}" >> {log.out}
-
-        {params.vep} \
-            --input_file {input.vcf} \
-            --output_file {output.tsv} \
-            --stats_file {output.stats} \
-            --fasta {input.ref} \
-            --cache \
-            --dir_cache {params.cache} \
-            --dir_plugins {params.plugins} \
-            --assembly {params.assembly} \
-            {params.flags} \
-            > {log.out} 2>> {log.err}
-
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] vep_annotate complete" >> {log.out}
-        """
-
-
-
-# =============================================================================
-# Rule: vep_annotate_sniffles
-# Runs VEP on Sniffles panel VCF to annotate 10-49bp indels for the
-# indel table (two-caller concordance: Clair3 + Sniffles).
-# =============================================================================
-rule vep_annotate_sniffles:
-    input:
-        vcf = SNIFFLES_VCF_PANEL,
-        ref = config["ref_fasta"]
-    output:
-        tsv   = os.path.join(
-            config["samples_root"], "{sample}", "annotation", "vep",
-            "{sample}.sniffles.vep.tsv"
-        ),
-        stats = os.path.join(
-            config["samples_root"], "{sample}", "annotation", "vep",
-            "{sample}.sniffles.vep_stats.html"
-        )
-    params:
-        vep      = VEP,
-        cache    = config["vep"]["cache"],
-        plugins  = config["vep"]["plugins"],
-        assembly = config["vep"]["assembly"],
-        flags    = config["vep"]["extra_flags"]
-    log:
-        out = os.path.join(config["samples_root"], "{sample}", "logs",
-                           "vep_sniffles.stdout.log"),
-        err = os.path.join(config["samples_root"], "{sample}", "logs",
-                           "vep_sniffles.stderr.log")
-    shell:
-        """
-        set -euo pipefail
-        mkdir -p $(dirname {output.tsv})
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] vep_annotate_sniffles started" > {log.out}
-        {params.vep} \
-            --input_file {input.vcf} \
-            --output_file {output.tsv} \
-            --stats_file {output.stats} \
-            --fasta {input.ref} \
-            --cache \
-            --dir_cache {params.cache} \
-            --dir_plugins {params.plugins} \
-            --assembly {params.assembly} \
-            {params.flags} \
-            > {log.out} 2>> {log.err}
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] vep_annotate_sniffles complete" >> {log.out}
-        """
-
 
 # =============================================================================
 # Rule: deepvariant_call
 #
 # Runs DeepVariant (ONT_R104 model) via Apptainer on the primary BAM.
-# Restricted to the panel BED — reduces runtime significantly.
+# Restricted to the panel BED: reduces runtime significantly.
 # Apptainer must be available on the execution host (deepvariant_sif in config.yaml).
 #
 # Output VCF is bgzipped + tabixed in a post-processing step because
@@ -1983,7 +1881,8 @@ rule deepvariant_call:
         # SNV recall to 0.49, so the panel default keeps it off.
         small_model = "" if (config.get("deepvariant") or {}).get("small_model", False) else "--disable_small_model",
         nv          = "--nv" if DV_GPU else "",
-        device      = "GPU" if DV_GPU else "CPU"
+        device      = "GPU" if DV_GPU else "CPU",
+        wgs         = "yes" if MODE == "wgs" else "no"
     log:
         out = os.path.join(config["samples_root"], "{sample}", "logs", "deepvariant.stdout.log"),
         err = os.path.join(config["samples_root"], "{sample}", "logs", "deepvariant.stderr.log")
@@ -2057,7 +1956,7 @@ rule deepvariant_call:
             >> {log.out} 2>> {log.err}
 
         # Ensure tabix index exists
-        # DV 1.10.0 creates index automatically — just verify files exist
+        # DV 1.10.0 creates index automatically: just verify files exist
         ls $ABS_OUT/{wildcards.sample}.deepvariant.vcf.gz $ABS_OUT/{wildcards.sample}.deepvariant.vcf.gz.tbi >> {log.out}
 
         VARIANT_COUNT=$(zcat {output.vcf} | grep -vc '^#' || echo "unknown")
@@ -2074,6 +1973,11 @@ rule deepvariant_call:
                 exit 1
             fi
         fi
+        # WGS: the intermediate files of a whole genome take a lot of disk; removed after success
+        if [ "{params.wgs}" = "yes" ]; then
+            rm -rf {params.outdir}/tmp
+            echo "  intermediate files removed (WGS mode)" >> {log.out}
+        fi
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] deepvariant_call complete" >> {log.out}
         """
 
@@ -2082,14 +1986,14 @@ rule deepvariant_call:
 # Rule: panel_filter_deepvariant
 #
 # Restricts DeepVariant VCF to panel BED regions and keeps only PASS variants.
-# Mirrors panel_filter_clair3 — output goes to annotation/vcf_inputs/.
+# Mirrors panel_filter_clair3: output goes to annotation/vcf_inputs/.
 # Always uses full panel_bed (not ACTIVE_BED) so test-mode runs are correctly
 # filtered to the real panel region.
 # =============================================================================
 rule panel_filter_deepvariant:
     input:
         vcf = DV_VCF_GZ,
-        bed = config.get("panel_bed","") if config.get("panel_bed","") else []
+        bed = FILTER_BED_SMALL
     output:
         vcf = os.path.join(
             config["samples_root"], "{sample}",
@@ -2126,61 +2030,6 @@ rule panel_filter_deepvariant:
 
 
 # =============================================================================
-# Rule: vep_annotate_deepvariant
-#
-# Annotates the panel-filtered DeepVariant VCF using Ensembl VEP offline.
-# Same flags as vep_annotate (Clair3) — consistent annotation for concordance.
-# Output VEP TSV is consumed by indel_process (--deepvariant_vep).
-# =============================================================================
-rule vep_annotate_deepvariant:
-    input:
-        vcf = DV_VCF_PANEL,
-        ref = config["ref_fasta"]
-    output:
-        tsv   = os.path.join(
-            config["samples_root"], "{sample}", "annotation", "vep",
-            "{sample}.deepvariant.vep.tsv"
-        ),
-        stats = os.path.join(
-            config["samples_root"], "{sample}", "annotation", "vep",
-            "{sample}.deepvariant.vep_stats.html"
-        )
-    params:
-        vep      = VEP,
-        cache    = config["vep"]["cache"],
-        plugins  = config["vep"]["plugins"],
-        assembly = config["vep"]["assembly"],
-        flags    = config["vep"]["extra_flags"]
-    log:
-        out = os.path.join(config["samples_root"], "{sample}", "logs",
-                           "vep_deepvariant.stdout.log"),
-        err = os.path.join(config["samples_root"], "{sample}", "logs",
-                           "vep_deepvariant.stderr.log")
-    shell:
-        """
-        set -euo pipefail
-        mkdir -p $(dirname {output.tsv})
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] vep_annotate_deepvariant started" > {log.out}
-        echo "  input  : {input.vcf}"    >> {log.out}
-        echo "  cache  : {params.cache}" >> {log.out}
-
-        {params.vep} \
-            --input_file {input.vcf} \
-            --output_file {output.tsv} \
-            --stats_file {output.stats} \
-            --fasta {input.ref} \
-            --cache \
-            --dir_cache {params.cache} \
-            --dir_plugins {params.plugins} \
-            --assembly {params.assembly} \
-            {params.flags} \
-            > {log.out} 2>> {log.err}
-
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] vep_annotate_deepvariant complete" >> {log.out}
-        """
-
-
-# =============================================================================
 
 # -----------------------------------------------------------------------------
 # Rule: coverage_build_tables
@@ -2196,7 +2045,7 @@ rule coverage_build_tables:
     input:
         regions_bed = MOSDEPTH_REPORT_BED_GZ,
         # the panel gene list; when not given, the report BED (gene name in column 4)
-        gene_ref    = config.get("gene_intervals_ref", "") or config.get("report_bed", "") or config.get("panel_bed", "")
+        gene_ref    = config.get("gene_intervals_ref", "") or config.get("report_bed", "") or config.get("panel_bed", "") or []
     output:
         by_gene = os.path.join(
             config["samples_root"], "{sample}", "report", "data",
@@ -2300,7 +2149,7 @@ rule coverage_summarise:
 
 
 # =============================================================================
-# REPORT MODULE — QC + RUN SUMMARY + HTML
+# REPORT MODULE: QC + RUN SUMMARY + HTML
 #
 # Rule execution order:
 #   nanoplot_qc
@@ -2316,7 +2165,7 @@ rule coverage_summarise:
 #     → coverage_plot_vertical       (coverage TSV + flags → vertical PNG)
 #
 #   all of the above
-#     → generate_report_html     (HTML report, self-contained with embedded plots)
+#     → tree_report, tree_report_final (rules/interpretation.smk: HTML report)
 # =============================================================================
 
 
@@ -2457,7 +2306,7 @@ rule build_run_summary:
 # -----------------------------------------------------------------------------
 rule generate_shared_target_flags:
     input:
-        regions_bed = MOSDEPTH_BED_GZ if MODE == "panel" else []
+        regions_bed = MOSDEPTH_BED_GZ if MODE == "panel" else (MOSDEPTH_REPORT_BED_GZ if WGS_TREE else [])
     output:
         flags = os.path.join(
             config["samples_root"], "{sample}", "report", "data",
@@ -2570,681 +2419,6 @@ else:
             """
 
 
-# -----------------------------------------------------------------------------
-# Rule: generate_report_html
-#
-# Generates the SignalScope per-sample HTML report.
-# The report is fully self-contained — plots are embedded as base64 data URIs.
-#
-# Layout:
-#   Header: SignalScope™ + metadata bar (sample / run ID / date / version)
-#   Top row: [Sequencing Summary table] [QC quality plot]
-#   Full width: Coverage vertical bar plot
-#   Footer: coverage note + shared-target note
-# -----------------------------------------------------------------------------
-rule generate_igv_screenshots:
-    # WGS mode (panel mode uses tree_igv in rules/interpretation.smk): screenshots from the
-    # BAM the variants were called on (the primary BAM).
-    input:
-        bam             = BAM_FOR_CALLING,
-        bai             = BAM_FOR_CALLING_BAI,
-        snv_shortlist   = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "snv",
-            "{sample}.snv.shortlist.with_gene_context.header.tsv"
-        )),
-        indel_shortlist = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "indel",
-            "{sample}.indel.shortlist.with_gene_context.header.tsv"
-        )),
-        sv_shortlist    = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "sv",
-            "{sample}.sv.shortlist.with_gene_context.header.tsv"
-        ))
-    output:
-        manifest = os.path.join(
-            config["samples_root"], "{sample}", "report", "igv",
-            "{sample}.igv_manifest.tsv"
-        )
-    params:
-        ref_fasta = config["ref_fasta"],
-        igv_genome = config.get("igv", {}).get("genome", "hg38"),
-        igv_sh    = config["tools"]["igv"],
-        flank     = config.get("igv", {}).get("flank", 200),
-        igv_mem   = config.get("igv", {}).get("memory", "4g")
-    log:
-        out = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                           "generate_igv_screenshots.stdout.log"),
-        err = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                           "generate_igv_screenshots.stderr.log")
-    shell:
-        """
-        set -euo pipefail
-        mkdir -p $(dirname {output.manifest}) $(dirname {log.out})
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] generate_igv_screenshots started" > {log.out}
-
-        python3 {SCRIPTS}/generate_igv_screenshots.py \
-            --snv_shortlist   {input.snv_shortlist} \
-            --indel_shortlist {input.indel_shortlist} \
-            --sv_shortlist    {input.sv_shortlist} \
-            --bam             {input.bam} \
-            --ref_fasta       {params.ref_fasta} \
-            --igv_genome      {params.igv_genome} \
-            --out_dir         $(dirname {output.manifest}) \
-            --sample          {wildcards.sample} \
-            --igv_sh          {params.igv_sh} \
-            --flank           {params.flank} \
-            --igv_memory      {params.igv_mem} \
-            --preflight       clean \
-            >> {log.out} 2>> {log.err}
-
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] generate_igv_screenshots complete" >> {log.out}
-        """
-
-
-# =============================================================================
-# METHYLATION MODULE  [WGS only, opt-in via config methylation.enabled]
-#
-# Requires BAM with MM/ML tags (Dorado --modified-bases 5mCG_5hmCG).
-# 1. modkit_pileup: genome-wide CpG methylation BED
-# 2. check_clinical_methylation: screen curated clinical loci
-# 3. extract_variant_methylation: per-variant methylation context (in-place)
-# =============================================================================
-
-if METH_ENABLED:
-
-    rule modkit_pileup:
-        """Run modkit pileup to extract CpG methylation fractions from BAM."""
-        input:
-            bam = BAM_PRI,
-            bai = BAM_PRI_BAI,
-        output:
-            bed_gz  = os.path.join(
-                config["samples_root"], "{sample}", "methylation",
-                "{sample}.cpg.combined.bed.gz"
-            ),
-            bed_tbi = os.path.join(
-                config["samples_root"], "{sample}", "methylation",
-                "{sample}.cpg.combined.bed.gz.tbi"
-            ),
-        params:
-            ref_fasta = config["ref_fasta"],
-            modkit    = _meth_cfg.get("modkit_bin", "modkit"),
-            raw_bed   = os.path.join(
-                config["samples_root"], "{sample}", "methylation",
-                "{sample}.cpg.combined.bed"
-            ),
-        log:
-            out = os.path.join(config["samples_root"], "{sample}", "logs",
-                               "modkit_pileup.stdout.log"),
-            err = os.path.join(config["samples_root"], "{sample}", "logs",
-                               "modkit_pileup.stderr.log")
-        threads: config["threads"]
-        shell:
-            """
-            set -euo pipefail
-            mkdir -p $(dirname {params.raw_bed}) $(dirname {log.out})
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] modkit_pileup started" > {log.out}
-
-            {params.modkit} pileup {input.bam} {params.raw_bed} \
-                --cpg \
-                --combine-strands \
-                --combine-mods \
-                --ref {params.ref_fasta} \
-                --threads {threads} \
-                --log-filepath {log.err}
-
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] modkit pileup done, compressing..." >> {log.out}
-
-            bgzip -c {params.raw_bed} > {output.bed_gz}
-            tabix -p bed {output.bed_gz}
-            rm -f {params.raw_bed}
-
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] modkit_pileup complete" >> {log.out}
-            """
-
-
-    rule check_clinical_methylation:
-        """Screen curated clinical methylation loci for abnormal patterns."""
-        input:
-            bed_gz = os.path.join(
-                config["samples_root"], "{sample}", "methylation",
-                "{sample}.cpg.combined.bed.gz"
-            ),
-            bed_tbi = os.path.join(
-                config["samples_root"], "{sample}", "methylation",
-                "{sample}.cpg.combined.bed.gz.tbi"
-            ),
-        output:
-            tsv = os.path.join(
-                config["samples_root"], "{sample}", "report", "data",
-                "{sample}.clinical_methylation.tsv"
-            ),
-        params:
-            clinical_bed = _meth_cfg.get("clinical_bed",
-                os.path.join(os.path.dirname(workflow.snakefile), "assets",
-                             "clinical_methylation_loci.bed")),
-            min_coverage = _meth_cfg.get("min_coverage", 5),
-        log:
-            out = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                               "check_clinical_methylation.stdout.log"),
-            err = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                               "check_clinical_methylation.stderr.log")
-        shell:
-            """
-            set -euo pipefail
-            mkdir -p $(dirname {output.tsv}) $(dirname {log.out})
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] check_clinical_methylation started" > {log.out}
-
-            python3 {SCRIPTS}/check_clinical_methylation.py \
-                --bedmethyl    {input.bed_gz} \
-                --clinical_bed {params.clinical_bed} \
-                --output       {output.tsv} \
-                --min_coverage {params.min_coverage} \
-                >> {log.out} 2>> {log.err}
-
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] check_clinical_methylation complete" >> {log.out}
-            """
-
-
-    rule extract_variant_methylation:
-        """Add per-variant methylation context to shortlisted SNVs and indels."""
-        input:
-            snv_shortlist = os.path.join(
-                config["samples_root"], "{sample}", "report", "snv",
-                "{sample}.snv.shortlist.with_gene_context.header.tsv"
-            ),
-            indel_shortlist = os.path.join(
-                config["samples_root"], "{sample}", "report", "indel",
-                "{sample}.indel.shortlist.with_gene_context.header.tsv"
-            ),
-            bed_gz = os.path.join(
-                config["samples_root"], "{sample}", "methylation",
-                "{sample}.cpg.combined.bed.gz"
-            ),
-            bed_tbi = os.path.join(
-                config["samples_root"], "{sample}", "methylation",
-                "{sample}.cpg.combined.bed.gz.tbi"
-            ),
-        output:
-            sentinel = os.path.join(
-                config["samples_root"], "{sample}", "report", "data",
-                "{sample}.meth_annotated.done"
-            ),
-        params:
-            window       = _meth_cfg.get("variant_window", 500),
-            min_coverage = _meth_cfg.get("min_coverage", 5),
-        log:
-            out = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                               "extract_variant_methylation.stdout.log"),
-            err = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                               "extract_variant_methylation.stderr.log")
-        shell:
-            """
-            set -euo pipefail
-            mkdir -p $(dirname {output.sentinel}) $(dirname {log.out})
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] extract_variant_methylation started" > {log.out}
-
-            # Annotate SNV shortlist in-place
-            python3 {SCRIPTS}/extract_variant_methylation.py \
-                --shortlist  {input.snv_shortlist} \
-                --bedmethyl  {input.bed_gz} \
-                --output     {input.snv_shortlist} \
-                --window     {params.window} \
-                --min_coverage {params.min_coverage} \
-                >> {log.out} 2>> {log.err}
-
-            # Annotate indel shortlist in-place
-            python3 {SCRIPTS}/extract_variant_methylation.py \
-                --shortlist  {input.indel_shortlist} \
-                --bedmethyl  {input.bed_gz} \
-                --output     {input.indel_shortlist} \
-                --window     {params.window} \
-                --min_coverage {params.min_coverage} \
-                >> {log.out} 2>> {log.err}
-
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] extract_variant_methylation complete" >> {log.out}
-            touch {output.sentinel}
-            """
-
-
-# =============================================================================
-# WHATSHAP PHASING MODULE  [WGS only, opt-in via config phasing.enabled]
-#
-# 1. whatshap_phase: phase Clair3 VCF using long reads
-# 2. whatshap_stats: phase block statistics
-# 3. annotate_phasing: add phase info to shortlists + flag compound hets
-# =============================================================================
-
-if PHASE_ENABLED:
-
-    rule whatshap_phase:
-        """Phase variants using WhatsHap and long-read BAM."""
-        input:
-            vcf = CLAIR3_VCF_RAW,
-            bam = BAM_PRI,
-            bai = BAM_PRI_BAI,
-        output:
-            vcf = os.path.join(
-                config["samples_root"], "{sample}", "phasing",
-                "{sample}.phased.vcf.gz"
-            ),
-        params:
-            ref_fasta = config["ref_fasta"],
-            whatshap   = _phase_cfg.get("whatshap_bin", "whatshap"),
-            raw_vcf    = os.path.join(
-                config["samples_root"], "{sample}", "phasing",
-                "{sample}.phased.vcf"
-            ),
-        log:
-            out = os.path.join(config["samples_root"], "{sample}", "logs",
-                               "whatshap_phase.stdout.log"),
-            err = os.path.join(config["samples_root"], "{sample}", "logs",
-                               "whatshap_phase.stderr.log")
-        threads: 4
-        shell:
-            """
-            set -euo pipefail
-            mkdir -p $(dirname {params.raw_vcf}) $(dirname {log.out})
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] whatshap_phase started" > {log.out}
-
-            {params.whatshap} phase \
-                --indels \
-                --ignore-read-groups \
-                --reference={params.ref_fasta} \
-                -o {params.raw_vcf} \
-                {input.vcf} \
-                {input.bam} \
-                2>> {log.err}
-
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] Phasing done, compressing..." >> {log.out}
-            bgzip -c {params.raw_vcf} > {output.vcf}
-            tabix -p vcf {output.vcf}
-            rm -f {params.raw_vcf}
-
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] whatshap_phase complete" >> {log.out}
-            """
-
-
-    rule whatshap_stats:
-        """Compute phase block statistics from phased VCF."""
-        input:
-            vcf = os.path.join(
-                config["samples_root"], "{sample}", "phasing",
-                "{sample}.phased.vcf.gz"
-            ),
-        output:
-            tsv = os.path.join(
-                config["samples_root"], "{sample}", "phasing",
-                "{sample}.phase_stats.tsv"
-            ),
-        params:
-            whatshap = _phase_cfg.get("whatshap_bin", "whatshap"),
-        log:
-            err = os.path.join(config["samples_root"], "{sample}", "logs",
-                               "whatshap_stats.stderr.log")
-        shell:
-            """
-            set -euo pipefail
-            mkdir -p $(dirname {output.tsv}) $(dirname {log.err})
-            {params.whatshap} stats \
-                --tsv={output.tsv} \
-                {input.vcf} \
-                2> {log.err}
-            """
-
-
-    rule annotate_phasing:
-        """Add phase info to shortlists and flag compound het candidates."""
-        input:
-            phased_vcf      = os.path.join(
-                config["samples_root"], "{sample}", "phasing",
-                "{sample}.phased.vcf.gz"
-            ),
-            snv_shortlist   = os.path.join(
-                config["samples_root"], "{sample}", "report", "snv",
-                "{sample}.snv.shortlist.with_gene_context.header.tsv"
-            ),
-            indel_shortlist = os.path.join(
-                config["samples_root"], "{sample}", "report", "indel",
-                "{sample}.indel.shortlist.with_gene_context.header.tsv"
-            ),
-        output:
-            compound_hets = os.path.join(
-                config["samples_root"], "{sample}", "report", "data",
-                "{sample}.compound_hets.tsv"
-            ),
-            sentinel = os.path.join(
-                config["samples_root"], "{sample}", "report", "data",
-                "{sample}.phase_annotated.done"
-            ),
-        log:
-            out = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                               "annotate_phasing.stdout.log"),
-            err = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                               "annotate_phasing.stderr.log")
-        shell:
-            """
-            set -euo pipefail
-            mkdir -p $(dirname {output.compound_hets}) $(dirname {log.out})
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] annotate_phasing started" > {log.out}
-
-            python3 {SCRIPTS}/annotate_phasing.py \
-                --phased_vcf          {input.phased_vcf} \
-                --shortlist_snv       {input.snv_shortlist} \
-                --shortlist_indel     {input.indel_shortlist} \
-                --output_snv          {input.snv_shortlist} \
-                --output_indel        {input.indel_shortlist} \
-                --output_compound_hets {output.compound_hets} \
-                >> {log.out} 2>> {log.err}
-
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] annotate_phasing complete" >> {log.out}
-            touch {output.sentinel}
-            """
-
-
-# -----------------------------------------------------------------------------
-# Rule: annotate_avi  [WGS only, opt-in via config avi.enabled]
-#
-# Queries AlphaGenome Atlas for precomputed AVI scores on shortlisted
-# SNVs and indels. Adds avi_phred, avi_raw, and avi_shap_* columns
-# IN-PLACE to the shortlist TSVs. Writes a sentinel when done.
-#
-# Runs inside the "alphagenome" conda env (Python 3.10 + alphagenome SDK).
-# Requires ALPHAGENOME_API_KEY env var (free, non-commercial).
-# ~50 variants per sample, takes < 1 min on the Atlas precomputed endpoint.
-# -----------------------------------------------------------------------------
-if AVI_ENABLED:
-    rule annotate_avi:
-        input:
-            snv_shortlist   = os.path.join(
-                config["samples_root"], "{sample}", "report", "snv",
-                "{sample}.snv.shortlist.with_gene_context.header.tsv"
-            ),
-            indel_shortlist = os.path.join(
-                config["samples_root"], "{sample}", "report", "indel",
-                "{sample}.indel.shortlist.with_gene_context.header.tsv"
-            ),
-        output:
-            sentinel = os.path.join(
-                config["samples_root"], "{sample}", "report", "data",
-                "{sample}.avi_annotated.done"
-            ),
-        params:
-            api_key_env = config.get("avi", {}).get("api_key_env", "ALPHAGENOME_API_KEY"),
-            max_workers = config.get("avi", {}).get("max_workers", 4),
-        log:
-            out = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                               "annotate_avi.stdout.log"),
-            err = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                               "annotate_avi.stderr.log")
-        shell:
-            """
-            set -euo pipefail
-            mkdir -p $(dirname {output.sentinel}) $(dirname {log.out})
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] annotate_avi started" > {log.out}
-
-            python3 {SCRIPTS}/annotate_avi.py \
-                --shortlist_snv   {input.snv_shortlist} \
-                --shortlist_indel {input.indel_shortlist} \
-                --output_snv      {input.snv_shortlist} \
-                --output_indel    {input.indel_shortlist} \
-                --api_key_env     {params.api_key_env} \
-                --max_workers     {params.max_workers} \
-                >> {log.out} 2>> {log.err}
-
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] annotate_avi complete" >> {log.out}
-            touch {output.sentinel}
-            """
-
-
-rule generate_report_html:
-    input:
-        run_display  = os.path.join(
-            config["samples_root"], "{sample}", "report", "data",
-            "{sample}.run_summary_display.tsv"
-        ),
-        qc_plot      = os.path.join(
-            config["samples_root"], "{sample}", "report", "plots",
-            "{sample}.qc_thresholds.png"
-        ) if MODE == "panel" else [],
-        cov_plot     = os.path.join(
-            config["samples_root"], "{sample}", "report", "plots",
-            "{sample}.coverage.png"
-        ),
-        shared_flags = os.path.join(
-            config["samples_root"], "{sample}", "report", "data",
-            "{sample}.shared_targets.tsv"
-        ) if MODE == "panel" else [],
-        snv_summary  = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "snv",
-            "{sample}.snv.summary.tsv"
-        )),
-        snv_clinvar  = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "snv",
-            "{sample}.snv.clinvar_summary.normalized.tsv"
-        )),
-        snv_shortlist = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "snv",
-            "{sample}.snv.shortlist.with_gene_context.header.tsv"
-        )),
-        indel_summary  = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "indel",
-            "{sample}.indel.summary.tsv"
-        )),
-        indel_shortlist = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "indel",
-            "{sample}.indel.shortlist.with_gene_context.header.tsv"
-        )),
-        sv_summary     = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "sv",
-            "{sample}.sv.summary.tsv"
-        )),
-        sv_shortlist   = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "sv",
-            "{sample}.sv.shortlist.with_gene_context.header.tsv"
-        )),
-        mosdepth_summary = ancient(os.path.join(
-            config["samples_root"], "{sample}", "coverage",
-            "{sample}.mosdepth.summary.txt"
-        )),
-        seq_perf_tsv     = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "data",
-            "{sample}.sequencing_performance.tsv"
-        )),
-        tool_versions_tsv = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "data",
-            "{sample}.tool_versions.tsv"
-        )),
-        igv_manifest = os.path.join(
-            config["samples_root"], "{sample}", "report", "igv",
-            "{sample}.igv_manifest.tsv"
-        ),
-        avi_sentinel = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "data",
-            "{sample}.avi_annotated.done"
-        )) if AVI_ENABLED else [],
-        meth_sentinel = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "data",
-            "{sample}.meth_annotated.done"
-        )) if METH_ENABLED else [],
-        meth_clinical = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "data",
-            "{sample}.clinical_methylation.tsv"
-        )) if METH_ENABLED else [],
-        phase_sentinel = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "data",
-            "{sample}.phase_annotated.done"
-        )) if PHASE_ENABLED else [],
-        compound_hets = ancient(os.path.join(
-            config["samples_root"], "{sample}", "report", "data",
-            "{sample}.compound_hets.tsv"
-        )) if PHASE_ENABLED else [],
-    output:
-        html = os.path.join(
-            config["samples_root"], "{sample}", "report", "html",
-            "{sample}.report.html"
-        )
-    params:
-        mode           = MODE,
-        run_id         = config["run_id"],
-        report_date    = config.get("report_date", __import__("datetime").date.today().strftime("%d %B %Y")),
-        report_version = config["report"]["version"],
-        platform       = config["report"]["platform"],
-        library        = config["report"]["library"],
-        targeting      = config["report"]["targeting"],
-        report_bed     = config.get("report_bed", "") or [],
-        basecalling    = config["report"]["basecalling"],
-        alignment      = config["report"]["alignment"],
-        variants       = config["report"]["variants"],
-        logo_path      = lambda wildcards: os.path.join(
-            config["samples_root"], wildcards.sample, "report", "logo",
-            config.get("report", {}).get("logo_filename", "SignalScope_logo.png")
-        )
-    log:
-        out = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                           "generate_report_html.stdout.log"),
-        err = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                           "generate_report_html.stderr.log")
-    shell:
-        """
-        set -euo pipefail
-        mkdir -p $(dirname {output.html}) $(dirname {log.out})
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] generate_report_html started" > {log.out}
-
-        python3 {SCRIPTS}/generate_report_html.py \
-            --mode           {params.mode} \
-            --sample         {wildcards.sample} \
-            --run_id         "{params.run_id}" \
-            --report_date    "{params.report_date}" \
-            --run_display    {input.run_display} \
-            $([ -n "{input.qc_plot}" ] && echo "--qc_plot {input.qc_plot}" || echo "") \
-            --cov_plot       {input.cov_plot} \
-            $([ -n "{input.shared_flags}" ] && echo "--shared_flags {input.shared_flags}" || echo "") \
-            --report_version "{params.report_version}" \
-            --platform       "{params.platform}" \
-            --library        "{params.library}" \
-            --targeting      "{params.targeting}" \
-            --panel_bed      "{params.report_bed}" \
-            --basecalling    "{params.basecalling}" \
-            --alignment      "{params.alignment}" \
-            --variants       "{params.variants}" \
-            --snv_summary    {input.snv_summary} \
-            --snv_clinvar    {input.snv_clinvar} \
-            --snv_shortlist      {input.snv_shortlist} \
-            --indel_summary      {input.indel_summary} \
-            --indel_shortlist    {input.indel_shortlist} \
-            --sv_summary         {input.sv_summary} \
-            --sv_shortlist       {input.sv_shortlist} \
-            --mosdepth_summary   {input.mosdepth_summary} \
-            --seq_perf_tsv       {input.seq_perf_tsv} \
-            --tool_versions_tsv  {input.tool_versions_tsv} \
-            --logo_path          "{params.logo_path}" \
-            --igv_dir            $(dirname {input.snv_shortlist})/../igv \
-            $([ -n "{input.meth_clinical}" ] && echo "--meth_clinical {input.meth_clinical}" || echo "") \
-            $([ -n "{input.compound_hets}" ] && echo "--compound_hets {input.compound_hets}" || echo "") \
-            --out_html           {output.html} \
-            >> {log.out} 2>> {log.err}
-
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] generate_report_html complete" >> {log.out}
-        """
-
-
-# =============================================================================
-# SNV REPORT MODULE
-#
-# Implements the validated barcode06 SNV workflow per sample.
-#
-# Rule: snv_process
-#            gene context reference
-#   Outputs: snv.summary.tsv, snv.clinvar_summary.normalized.tsv,
-#            snv.shortlist.with_gene_context.header.tsv
-#            (plus intermediate snv.merged.tsv and snv.annotated.tsv)
-#
-# The generate_report_html rule already accepts these as optional inputs
-# and renders the SNV section when they are present.
-# =============================================================================
-
-# -----------------------------------------------------------------------------
-# Rule: snv_process
-#
-# Steps performed (see scripts/snv_process.py for full detail):
-#   1.  Extract SNPs from Clair3 VCF
-#   4.  Join VEP annotation (best transcript: MANE_SELECT > CANONICAL > first)
-#   5.  Normalise ClinVar categories
-#   6.  Apply shortlist filter: IMPACT HIGH/MODERATE + MAX_AF < threshold
-#   7.  Join gene context (disease_summary, renal_relevance, inheritance,
-#       phenotype_group) from shared gene context reference
-#   8.  Write all output TSVs
-# -----------------------------------------------------------------------------
-rule snv_process:
-    input:
-        clair3_vcf       = CLAIR3_VCF_RAW,
-        deepvariant_vcf  = DV_VCF_PANEL,
-        panel_bed        = config.get("panel_bed", "") or [],
-        vep_tsv          = VEP_TSV,
-        dv_vep_tsv       = DV_VEP_TSV,
-        gene_context_ref = config.get("gene_context_ref", "") or [],
-        gene_features    = config.get("gene_features_ref", "") or []
-    output:
-        summary    = os.path.join(
-            config["samples_root"], "{sample}", "report", "snv",
-            "{sample}.snv.summary.tsv"
-        ),
-        clinvar    = os.path.join(
-            config["samples_root"], "{sample}", "report", "snv",
-            "{sample}.snv.clinvar_summary.normalized.tsv"
-        ),
-        shortlist  = os.path.join(
-            config["samples_root"], "{sample}", "report", "snv",
-            "{sample}.snv.shortlist.with_gene_context.header.tsv"
-        )
-    params:
-        out_dir            = os.path.join(config["samples_root"], "{sample}", "report", "snv"),
-        max_af             = EFF_MAX_AF,
-        mode               = MODE,
-        min_caller_support = EFF_MIN_CALLERS,
-        max_shortlist      = EFF_MAX_SHORTLIST,
-        fallback_bed       = WGS_FALLBACK_BED,
-        fallback_gene_context = os.path.join(os.path.dirname(workflow.snakefile), "assets", "wgs_placeholders", "empty_gene_context.tsv") if MODE == "wgs" else ""
-    log:
-        out = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                           "snv_process.stdout.log"),
-        err = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                           "snv_process.stderr.log")
-    shell:
-        """
-        set -euo pipefail
-        mkdir -p {params.out_dir} $(dirname {log.out})
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] snv_process started" > {log.out}
-        echo "  sample         : {wildcards.sample}"          >> {log.out}
-        echo "  mode           : {params.mode}"               >> {log.out}
-        echo "  clair3_vcf     : {input.clair3_vcf}"          >> {log.out}
-        echo "  deepvariant_vcf: {input.deepvariant_vcf}"     >> {log.out}
-        echo "  vep_tsv        : {input.vep_tsv}"             >> {log.out}
-        echo "  max_af         : {params.max_af}"             >> {log.out}
-
-        PB=""; if [ -n "{input.panel_bed}" ]; then PB="--panel_bed {input.panel_bed}"; fi; if [ -z "$PB" ] && [ -n "{params.fallback_bed}" ]; then PB="--panel_bed {params.fallback_bed}"; fi
-        GCR=""; if [ -n "{input.gene_context_ref}" ]; then GCR="--gene_context_ref {input.gene_context_ref}"; fi; if [ -z "$GCR" ] && [ -n "{params.fallback_gene_context}" ]; then GCR="--gene_context_ref {params.fallback_gene_context}"; fi
-        GF=""; if [ -n "{input.gene_features}" ]; then GF="--gene_features {input.gene_features}"; fi
-
-        python3 {SCRIPTS}/snv_process.py \
-            --clair3_vcf       {input.clair3_vcf} \
-            --deepvariant_vcf  {input.deepvariant_vcf} \
-            $PB \
-            --vep_tsv          {input.vep_tsv} \
-            --deepvariant_vep  {input.dv_vep_tsv} \
-            $GCR $GF \
-            --out_dir          {params.out_dir} \
-            --sample           {wildcards.sample} \
-            --max_af           {params.max_af} \
-            --mode             {params.mode} \
-            --min_caller_support {params.min_caller_support} \
-            --max_shortlist    {params.max_shortlist} \
-            >> {log.out} 2>> {log.err}
-
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] snv_process complete" >> {log.out}
-        """
-
 
 # =============================================================================
 # SEQUENCING PERFORMANCE + TOOL VERSIONS MODULE
@@ -3258,116 +2432,11 @@ rule snv_process:
 # giving a clean view of actual sequencing performance on the target.
 # -----------------------------------------------------------------------------
 
-# =============================================================================
-# Rule: indel_process
-# =============================================================================
-rule indel_process:
-    input:
-        clair3_vcf    = os.path.join(VCF_IN_DIR, f"{SAMPLE}.clair3.panel.vcf.gz"),
-        vep_tsv       = os.path.join(VEP_DIR, f"{SAMPLE}.clair3.vep.tsv"),
-        dv_vcf        = DV_VCF_PANEL,
-        dv_vep_tsv    = DV_VEP_TSV,
-        gene_context  = config.get("gene_context_ref", "") or [],
-        gene_features = config.get("gene_features_ref", "") or [],
-        panel_bed     = ACTIVE_BED
-    output:
-        summary   = os.path.join(
-            config["samples_root"], "{sample}", "report", "indel",
-            "{sample}.indel.summary.tsv"),
-        shortlist = os.path.join(
-            config["samples_root"], "{sample}", "report", "indel",
-            "{sample}.indel.shortlist.with_gene_context.header.tsv")
-    params:
-        mode               = MODE,
-        max_af             = EFF_MAX_AF,
-        min_caller_support = EFF_MIN_CALLERS,
-        max_shortlist      = EFF_MAX_SHORTLIST,
-        fallback_bed       = WGS_FALLBACK_BED,
-        fallback_gene_context = os.path.join(os.path.dirname(workflow.snakefile), "assets", "wgs_placeholders", "empty_gene_context.tsv") if MODE == "wgs" else ""
-    log:
-        out = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                           "indel_process.stdout.log"),
-        err = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                           "indel_process.stderr.log")
-    shell:
-        """
-        set -euo pipefail
-        mkdir -p $(dirname {output.summary}) $(dirname {log.out})
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] indel_process started" > {log.out}
-        PB=""; if [ -n "{input.panel_bed}" ]; then PB="--panel_bed {input.panel_bed}"; fi; if [ -z "$PB" ] && [ -n "{params.fallback_bed}" ]; then PB="--panel_bed {params.fallback_bed}"; fi
-        GC=""; if [ -n "{input.gene_context}" ]; then GC="--gene_context {input.gene_context}"; fi; if [ -z "$GC" ] && [ -n "{params.fallback_gene_context}" ]; then GC="--gene_context {params.fallback_gene_context}"; fi
-        GF=""; if [ -n "{input.gene_features}" ]; then GF="--gene_features {input.gene_features}"; fi
-
-        python3 {SCRIPTS}/indel_process.py \
-            --clair3_vcf       {input.clair3_vcf} \
-            --vep_tsv          {input.vep_tsv} \
-            --deepvariant_vcf  {input.dv_vcf} \
-            --deepvariant_vep  {input.dv_vep_tsv} \
-            $GC $GF $PB \
-            --out_dir          $(dirname {output.summary}) \
-            --sample           {wildcards.sample} \
-            --max_af           {params.max_af} \
-            --mode             {params.mode} \
-            --min_caller_support {params.min_caller_support} \
-            --max_shortlist    {params.max_shortlist} \
-            >> {log.out} 2>> {log.err}
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] indel_process complete" >> {log.out}
-        """
-
-# =============================================================================
-# Rule: sv_process
-# =============================================================================
-rule sv_process:
-    input:
-        sniffles_vcf  = os.path.join(SNIFFLES_DIR, f"{SAMPLE}.sniffles.panel.vcf.gz"),
-        cutesv_vcf    = os.path.join(CUTESV_DIR,   f"{SAMPLE}.cutesv.panel.vcf.gz"),
-        gene_features = config.get("gene_features_ref", "") or [],
-        gene_context  = config.get("gene_context_ref", "") or [],
-        exon_bounds   = config.get("exon_boundaries_ref", "") or []
-    output:
-        summary   = os.path.join(
-            config["samples_root"], "{sample}", "report", "sv",
-            "{sample}.sv.summary.tsv"),
-        shortlist = os.path.join(
-            config["samples_root"], "{sample}", "report", "sv",
-            "{sample}.sv.shortlist.with_gene_context.header.tsv")
-    params:
-        mode               = MODE,
-        min_caller_support = EFF_MIN_CALLERS,
-        max_shortlist      = EFF_MAX_SHORTLIST
-    log:
-        out = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                           "sv_process.stdout.log"),
-        err = os.path.join(config["samples_root"], "{sample}", "report", "logs",
-                           "sv_process.stderr.log")
-    shell:
-        """
-        set -euo pipefail
-        mkdir -p $(dirname {output.summary}) $(dirname {log.out})
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] sv_process started" > {log.out}
-        GF_FLAG=""; if [ -n "{input.gene_features}" ]; then GF_FLAG="--gene_features {input.gene_features}"; fi
-        GC_FLAG=""; if [ -n "{input.gene_context}" ]; then GC_FLAG="--gene_context {input.gene_context}"; fi
-        EB_FLAG=""; if [ -n "{input.exon_bounds}" ]; then EB_FLAG="--exon_boundaries {input.exon_bounds}"; fi
-
-        python3 {SCRIPTS}/sv_process.py \
-            --sniffles_vcf    {input.sniffles_vcf} \
-            --cutesv_vcf      {input.cutesv_vcf} \
-            $GF_FLAG $GC_FLAG $EB_FLAG \
-            --out_dir         $(dirname {output.summary}) \
-            --sample          {wildcards.sample} \
-            --mode            {params.mode} \
-            --min_caller_support {params.min_caller_support} \
-            --max_shortlist   {params.max_shortlist} \
-            >> {log.out} 2>> {log.err}
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] sv_process complete" >> {log.out}
-        """
-
-# In WGS mode this rule is not in the DAG.
 rule create_targeted_bam:
     input:
         bam = BAM_PRI,
         bai = BAM_PRI_BAI,
-        bed = config.get("panel_bed","") if config.get("panel_bed","") else []
+        bed = TARGET_BED_READS
     output:
         bam = os.path.join(
             config["samples_root"], "{sample}", "qc", "targeted",
@@ -3548,7 +2617,7 @@ rule record_tool_versions:
                            "record_tool_versions.stderr.log")
     shell:
         """
-        # Explicitly disable strict mode for this rule — version commands
+        # Explicitly disable strict mode for this rule: version commands
         # may exit non-zero and we want to capture "unavailable" gracefully.
         set +euo pipefail
         mkdir -p $(dirname {output.tsv}) $(dirname {log.err})
