@@ -1,10 +1,11 @@
 # =============================================================================
-# interpretation_paths.smk - file names of the decision-tree layer (Layer 3, panel mode).
+# interpretation_paths.smk - file names of the decision-tree layer (Layer 3; panel mode, and WGS
+# mode on the genes of the gene table).
 # Included by the Snakefile BEFORE 'rule all' (no rules here, names only), so the
 # targets can be listed; the rules are in rules/interpretation.smk (included at the end).
 # =============================================================================
 DT_CFG       = config.get("decision_tree", {})
-TREE_ENABLED = MODE == "panel" and bool(DT_CFG.get("enabled", True))
+TREE_ENABLED = True   # every mode goes through the decision tree (Snakefile checks the config)
 RES          = config.get("resources", {})
 
 TREE_DIR     = os.path.join(SAMPLE_ROOT, "interpretation")
@@ -35,7 +36,4 @@ PER_BASE     = os.path.join(COV_DIR, f"{SAMPLE}.mosdepth_report.per-base.bed.gz"
 REPORT_BASE  = os.path.join(REPORT_DIR, "html", f"{SAMPLE}.report.base.html")
 READLEN_HIST = os.path.join(REPORT_DATA_DIR, f"{SAMPLE}.readlen_hist.tsv")
 
-# outputs of the WGS shortlist path (snv/indel/sv_process), not built in panel mode
-OLD_SHORTLIST_TARGETS = [SNV_SUMMARY, SNV_CLINVAR_SUMM, SNV_SHORTLIST_CTX, VEP_TSV, VEP_STATS,
-                         DV_VEP_TSV, DV_VEP_STATS]
 TREE_TARGETS = [CANDIDATES, EXON_COV, SV_DOSAGE, SV_TIERS, SV_PHASE, PHASED_VCF, REGIONS_TSV, MODEL_CHECK, REPORT_HTML, IGV_MANIFEST]

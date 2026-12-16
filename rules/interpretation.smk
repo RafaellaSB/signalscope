@@ -1,11 +1,12 @@
 # =============================================================================
-# interpretation.smk - Layer 3 for panel runs: the decision tree (triage tiers with evidence
+# interpretation.smk - Layer 3: the decision tree (triage tiers with evidence
 # points), SV dosage annotation, exon coverage, region annotation, IGV and the HTML report.
+# Panel runs use the panel BED; WGS runs use the genes of the gene table (rule wgs_target_beds).
 # Each rule calls one script from scripts/. File names: rules/interpretation_paths.smk.
 #
 # Config keys (config.yaml):
 #   decision_tree: enabled, sample_sex, gene_table, gene_table_old, gene_table_exclude,
-#                  panel_name, gnomad_remote, sample_metadata, report_version
+#                  panel_name, gnomad_remote, sample_metadata
 #   resources:     annotation files (ClinVar, ClinGen, gnomAD, OMIM, Ensembl index, SpliceAI)
 #   clair3:        model (a name or auto), basecall_model, model_prefix, model_check (stop | warn | off)
 # =============================================================================
@@ -21,9 +22,16 @@ def _res(key):
 
 DT_SEX       = DT_CFG.get("sample_sex", "unknown")
 DT_GT_GIVEN  = DT_CFG.get("gene_table", "") or ""
-DT_REPORT_V  = str(DT_CFG.get("report_version", "1.10.2"))
+# the version shown in the report comes from scripts/signalscope_version.py, the same file the
+# scripts read, so the header, footer and methods always agree
+_ver_ns = {}
+exec(open(os.path.join(workflow.basedir, "scripts", "signalscope_version.py")).read(), _ver_ns)
+DT_REPORT_V  = _ver_ns["VERSION"]
+if DT_CFG.get("report_version"):
+    print("[INFO] decision_tree.report_version in the config is not used: the report shows SignalScope %s"
+          % DT_REPORT_V)
 DT_META      = DT_CFG.get("sample_metadata", "") or ""
-DT_TARGET_BED = config.get("report_bed", "") or config.get("panel_bed", "")
+DT_TARGET_BED = WGS_GENE_BED if WGS_TREE else (config.get("report_bed", "") or config.get("panel_bed", ""))
 VEP_TREE = ("apptainer exec --cleanenv " + _vep_binds() + " --bind "
             + os.path.abspath(RES.get("vep_plugin_data", "") or config["vep"]["cache"]) + " " + VEP_SIF + " vep")
 if DT_SEX not in ("male", "female", "unknown"):
@@ -66,8 +74,6 @@ rule clair3_model_check:
 
 
 if TREE_ENABLED:
-    ruleorder: tree_igv > generate_igv_screenshots
-    ruleorder: tree_report_final > generate_report_html
 
     # -------------------------------------------------------------------------
     # 1. Normalise both caller VCFs: split multi-allelic records, left-align, trim,
@@ -167,6 +173,58 @@ if TREE_ENABLED:
             fi
             echo "genes: $(($(wc -l < {output.tsv}) - 1))" >> {log}
             """
+
+    # -------------------------------------------------------------------------
+    # 3b. WGS mode: target regions from the gene table (Snakefile 'WGS mode' block):
+    #     small variants (whole genes +- flank, or coding exons +- 20 bp), SVs (whole genes +- flank
+    #     and the ClinGen dosage regions) and whole genes +- flank for coverage and phasing reads.
+    #     Contig names are harmonised to the reference.
+    # -------------------------------------------------------------------------
+    if WGS_TREE:
+        rule wgs_target_beds:
+            input:
+                gt  = GENE_TABLE,
+                fai = config["ref_fasta"] + ".fai"
+            output:
+                genes = WGS_GENE_BED,
+                small = WGS_SMALL_BED,
+                sv    = WGS_SV_BED
+            params:
+                index   = lambda wc: _res("region_index"),
+                gtf     = RES.get("gtf", ""),
+                regions = RES.get("clingen_regions", ""),
+                mode    = WGS_REGIONS,
+                flank   = WGS_FLANK,
+                work    = os.path.join(TREE_DIR, "targets", "work")
+            log:
+                os.path.join(TREE_DIR, "logs", "wgs_target_beds.log")
+            shell:
+                """
+                set -euo pipefail
+                mkdir -p {params.work} $(dirname {log})
+                if [ ! -s {params.index} ]; then
+                    [ -s "{params.gtf}" ] || {{ echo "[FATAL] region index and GTF both missing" >&2; exit 1; }}
+                    python3 {SCRIPTS}/region_annotate.py --gtf {params.gtf} --build_index {params.index}.tmp
+                    mv {params.index}.tmp {params.index}
+                fi
+                W={params.work}
+                python3 {SCRIPTS}/make_wgs_target_bed.py --index {params.index} --gene_table {input.gt}                     --regions genes --flank {params.flank} --out $W/genes.bed > {log} 2>&1
+                if [ "{params.mode}" = "exons" ]; then
+                    python3 {SCRIPTS}/make_wgs_target_bed.py --index {params.index} --gene_table {input.gt}                         --regions exons --pad 20 --out $W/small.bed >> {log} 2>&1
+                else
+                    cp $W/genes.bed $W/small.bed
+                fi
+                python3 {SCRIPTS}/make_wgs_target_bed.py --index {params.index} --gene_table {input.gt}                     --regions genes --flank {params.flank}                     $([ -n "{params.regions}" ] && echo "--clingen_regions {params.regions}") --out $W/sv.bed >> {log} 2>&1
+                for b in genes small sv; do
+                    python3 {SCRIPTS}/harmonize_and_sort_bed.py --bed $W/$b.bed --fai {input.fai} --out $W/$b.sorted.bed >> {log} 2>&1
+                done
+                mv $W/genes.sorted.bed {output.genes}
+                mv $W/small.sorted.bed {output.small}
+                mv $W/sv.sorted.bed {output.sv}
+                for b in {output.genes} {output.small} {output.sv}; do
+                    echo "$b: $(wc -l < $b) intervals, $(awk '{{s+=$3-$2}} END {{printf "%.1f", s/1e6}}' $b) Mb" >> {log}
+                done
+                """
 
     # -------------------------------------------------------------------------
     # 4. SpliceAI for variants of panel genes without a precomputed score (all indels, a few SNVs)
@@ -520,7 +578,7 @@ if TREE_ENABLED:
                     import shutil
                     shutil.copyfile(input.tools, output.tools)
                     run_id = params.run_id
-                cmd = ["python3", os.path.join(SCRIPTS, "generate_report_html.py"), "--mode", "panel",
+                cmd = ["python3", os.path.join(SCRIPTS, "generate_report_html.py"), "--mode", MODE,
                        "--sample", SAMPLE, "--run_id", run_id, "--report_date", params.date,
                        "--run_display", input.run_display, "--qc_plot", input.qc_plot,
                        "--cov_plot", input.cov_plot, "--shared_flags", input.shared_flags,
@@ -575,6 +633,7 @@ if TREE_ENABLED:
             html = REPORT_HTML
         params:
             research = "research=on" if DT_CFG.get("research_track", True) else "research=off",
+            mode     = "mode=%s" % MODE,
             # resource files, so the report states the version or date of the files actually used
             resources = ["%s=%s" % (name, RES.get(key, "")) for name, key in (
                 ("clinvar", "clinvar_vcf"), ("gene_constraint", "gene_constraint"), ("gnomad_sv", "gnomad_sv"),
@@ -587,5 +646,5 @@ if TREE_ENABLED:
             with open(log[0], "w") as lf:
                 # the Python running Snakemake is used, so lxml must be installed there (envs/signalscope.yml)
                 _sp.run([_sys.executable, os.path.join(SCRIPTS, "report_redesign.py"), input.base, SAMPLE_ROOT,
-                         input.hist, output.html, params.research] + list(params.resources),
+                         input.hist, output.html, params.research, params.mode] + list(params.resources),
                         stdout=lf, stderr=_sp.STDOUT, check=True)
