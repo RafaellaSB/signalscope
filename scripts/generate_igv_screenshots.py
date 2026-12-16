@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-generate_igv_screenshots.py — SignalScope IGV screenshot generator
+generate_igv_screenshots.py: SignalScope IGV screenshot generator
 
 Reads SNV, indel, and SV shortlists, renders one IGV pileup PNG per variant
 using a SINGLE IGV batch session (start IGV once, load BAM once, take all
@@ -17,11 +17,11 @@ Key formats match load_igv_manifest() in generate_report_html.py:
     sv:    sv:{chrom}_{start}_{svtype}
 
 RENDERING STRATEGY (in order of preference):
-    1. IGV desktop (IGV_Linux via xvfb-run) — SINGLE BATCH SESSION, all
+    1. IGV desktop (IGV_Linux via xvfb-run): SINGLE BATCH SESSION, all
        variants in one IGV invocation. Best quality, strand-coloured reads.
-    2. samtools tview + ImageMagick convert — per-variant fallback for any
+    2. samtools tview + ImageMagick convert: per-variant fallback for any
        variants the IGV batch failed to render.
-    3. Placeholder PNG — blank grey image with variant label (always works).
+    3. Placeholder PNG: blank grey image with variant label (always works).
 
 Why single-batch: the BAM may be 9+ GB. Launching a fresh IGV per variant
 re-loads/indexes the BAM each time and blows past any reasonable timeout.
@@ -73,9 +73,9 @@ def parse_args():
     p.add_argument("--flank",           type=int, default=200,
                    help="bp either side of variant centre for IGV window (default 200)")
     p.add_argument("--height",          type=int, default=300,
-                   help="PNG height in pixels — used by tview fallback only (default 300)")
+                   help="PNG height in pixels: used by tview fallback only (default 300)")
     p.add_argument("--width",           type=int, default=900,
-                   help="PNG width in pixels — used by tview fallback only (default 900)")
+                   help="PNG width in pixels: used by tview fallback only (default 900)")
     p.add_argument("--igv_timeout",     type=int, default=0,
                    help="IGV batch timeout in seconds. 0 = auto-scale "
                         "(max(600, 60 + 8 * n_variants)). Override for tuning.")
@@ -123,11 +123,11 @@ def b64_encode_file(path):
 def collect_variants(snv_path, indel_path, sv_path):
     """
     Returns list of dicts:
-        key    — manifest key string
-        chrom  — chromosome (no 'chr' prefix, matching GRCh38 ref)
-        start  — 1-based genomic start
-        end    — 1-based genomic end
-        label  — human-readable variant label for alt-text
+        key   : manifest key string
+        chrom : chromosome (no 'chr' prefix, matching GRCh38 ref)
+        start : 1-based genomic start
+        end   : 1-based genomic end
+        label : human-readable variant label for alt-text
     """
     variants = []
 
@@ -266,7 +266,7 @@ def _preflight_environment():
         except ProcessLookupError:
             stale_locks.append(lock)
         except PermissionError:
-            pass   # exists, owned by another user — leave it alone
+            pass   # exists, owned by another user: leave it alone
     if stale_locks:
         issues.append(
             f"{len(stale_locks)} stale X lockfile(s): "
@@ -299,7 +299,7 @@ def _preflight_environment():
     except subprocess.CalledProcessError:
         all_matches = []   # pgrep returns 1 when no matches
     except FileNotFoundError:
-        all_matches = []   # no pgrep — skip this check
+        all_matches = []   # no pgrep: skip this check
 
     orphan_lines = []
     for line in all_matches:
@@ -376,7 +376,7 @@ def _out_png_path(out_dir, sample, key):
 
 
 # =============================================================================
-# BACKEND 1: IGV DESKTOP — SINGLE BATCH SESSION
+# BACKEND 1: IGV DESKTOP: SINGLE BATCH SESSION
 # =============================================================================
 
 def render_igv_batch(variants, bam, ref_fasta, out_dir, sample,
@@ -413,9 +413,9 @@ def render_igv_batch(variants, bam, ref_fasta, out_dir, sample,
     bam_abs     = os.path.abspath(bam)
 
     # Per-type flank in bp around the variant centre:
-    #   SNV / indel — narrow (~50bp) so the Sequence track shows
+    #   SNV / indel: narrow (~50bp) so the Sequence track shows
     #                  reference base letters at the variant position.
-    #   SV          — wider (~200bp) so the structural event is visible.
+    #   SV         : wider (~200bp) so the structural event is visible.
     # The --flank CLI arg sets the SV flank (kept for backwards compatibility);
     # SNV/indel always uses the narrow value.
     sv_flank_bp  = flank
@@ -423,18 +423,18 @@ def render_igv_batch(variants, bam, ref_fasta, out_dir, sample,
 
     # Build the batch file. One session, one BAM load, N snapshots.
     # Recipe matches the validated gold-standard IGV screenshots:
-    #   genome hg38         — IGV's hosted hg38 (brings RefSeq gene annotation
+    #   genome hg38        : IGV's hosted hg38 (brings RefSeq gene annotation
     #                         and the Sequence track that's missing if we load
     #                         a bare local FASTA).
-    #   colorBy READ_STRAND — strand-colour reads (the enum is READ_STRAND,
+    #   colorBy READ_STRAND: strand-colour reads (the enum is READ_STRAND,
     #                         not STRAND; STRAND throws IllegalArgumentException).
-    #   shadeBases QUALITY  — fade low-quality bases so high-confidence calls
+    #   shadeBases QUALITY : fade low-quality bases so high-confidence calls
     #                         stand out.
-    #   sort BASE {pos}     — group reads carrying the variant allele to the
+    #   sort BASE {pos}    : group reads carrying the variant allele to the
     #                         top of the pile.
-    #   expanded            — give each read its own row; squish/collapse hides
+    #   expanded           : give each read its own row; squish/collapse hides
     #                         the read separation needed to count alleles.
-    #   maxPanelHeight 500  — fixed panel height, so all screenshots have the same layout.
+    #   maxPanelHeight 500 : fixed panel height, so all screenshots have the same layout.
     with tempfile.NamedTemporaryFile(mode="w", suffix=".batch",
                                      delete=False, dir=out_dir_abs) as fh:
         batch_file = fh.name
@@ -481,7 +481,7 @@ def render_igv_batch(variants, bam, ref_fasta, out_dir, sample,
     existing = env.get("IGV_JAVA_ARGS", "")
     env["IGV_JAVA_ARGS"] = f"-Xmx{igv_memory} {existing}".strip()
 
-    # Expected output paths — used to detect "all done" without waiting for
+    # Expected output paths: used to detect "all done" without waiting for
     # IGV to exit cleanly (it often doesn't on Linux/xvfb).
     expected_paths = [
         _out_png_path(out_dir, sample, v["key"]) for v in variants
@@ -525,7 +525,7 @@ def render_igv_batch(variants, bam, ref_fasta, out_dir, sample,
             pgid = os.getpgid(p.pid)
         except ProcessLookupError:
             return
-        print(f"  [IGV] {reason} — killing process group {pgid}",
+        print(f"  [IGV] {reason}: killing process group {pgid}",
               file=sys.stderr)
         try:
             os.killpg(pgid, signal.SIGTERM)
@@ -565,7 +565,7 @@ def render_igv_batch(variants, bam, ref_fasta, out_dir, sample,
 
     try:
         while True:
-            # IGV exited on its own — great, we're done.
+            # IGV exited on its own: great, we're done.
             if proc.poll() is not None:
                 break
 
@@ -586,7 +586,7 @@ def render_igv_batch(variants, bam, ref_fasta, out_dir, sample,
                 # `exit` which often hangs under xvfb.
                 if all_done_at is None:
                     all_done_at = time.monotonic()
-                    print(f"  [IGV] all {n_done} snapshots written — "
+                    print(f"  [IGV] all {n_done} snapshots written: "
                           f"shutting IGV down", file=sys.stderr)
                 elif time.monotonic() - all_done_at >= settle_seconds:
                     kill_process_group(proc, "clean shutdown after success")
@@ -614,7 +614,7 @@ def render_igv_batch(variants, bam, ref_fasta, out_dir, sample,
                 stderr_tail = ""
         rc = proc.returncode
         if rc not in (0, None) and rc != -15 and rc != -9:
-            # -15 = SIGTERM (us), -9 = SIGKILL (us) — both expected when we
+            # -15 = SIGTERM (us), -9 = SIGKILL (us): both expected when we
             # shut IGV down after success. Only complain about other rcs.
             print(f"  [IGV] IGV batch returned rc={rc}", file=sys.stderr)
             if stderr_tail:
@@ -708,7 +708,7 @@ def render_samtools_tview(variant, bam, ref_fasta, out_png, flank, height, width
 def render_placeholder(variant, out_png, width, height):
     """
     Minimal placeholder PNG with variant label.
-    Always works — no external tools required.
+    Always works: no external tools required.
     """
     label = variant.get("label", variant.get("key", "unknown"))
 
@@ -722,7 +722,7 @@ def render_placeholder(variant, out_png, width, height):
     except ImportError:
         pass
 
-    # Pure stdlib fallback — minimal valid PNG
+    # Pure stdlib fallback: minimal valid PNG
     import struct, zlib
 
     def png_chunk(chunk_type, data):

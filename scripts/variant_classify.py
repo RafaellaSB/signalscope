@@ -2,7 +2,7 @@
 """
 variant_classify.py - SignalScope shared ACMG-lite classification and tiering.
 
-Imported by snv_process.py and indel_process.py (same scripts/ folder).
+Imported by classify_small_variants.py (same scripts/ folder).
 Python 3.8 compatible. No third-party dependencies.
 
 Design rules (Tavtigian et al. 2020 points):

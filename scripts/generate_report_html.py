@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-generate_report_html.py — SignalScope per-sample HTML report.
+generate_report_html.py: SignalScope per-sample HTML report.
 Self-contained: all plots and optional logo embedded as base64 data URIs.
 
 REPORT LAYOUT
@@ -59,7 +59,7 @@ def parse_args():
     p.add_argument("--alignment",         default="minimap2 (hg38)")
     p.add_argument("--variants",          default="Clair3, DeepVariant, Sniffles2, CuteSV")
 
-    # Optional data files — sections silently omitted if absent/empty
+    # Optional data files: sections silently omitted if absent/empty
     p.add_argument("--igv_dir",           default="", help="Directory with IGV screenshots")
     p.add_argument("--snv_summary",       default="")
     p.add_argument("--snv_clinvar",       default="")
@@ -75,26 +75,25 @@ def parse_args():
     p.add_argument("--sv_shortlist",      default="",
                    help="{sample}.sv.shortlist.with_gene_context.header.tsv (optional)")
     p.add_argument("--recovery_tsv",         default="",
-                   help="{sample}.recovery_summary.tsv (optional — MUC1/PKD1 recovery plot)")
+                   help="{sample}.recovery_summary.tsv (optional: MUC1/PKD1 recovery plot)")
     p.add_argument("--recovery_plot",        default="",
-                   help="{sample}.pkd1_muc1_recovery.png (optional — R-generated recovery plot)")
+                   help="{sample}.pkd1_muc1_recovery.png (optional: R-generated recovery plot)")
     p.add_argument("--mosdepth_summary",  default="",
-                   help="{sample}.mosdepth.summary.txt — real depth per region from mosdepth")
+                   help="{sample}.mosdepth.summary.txt: real depth per region from mosdepth")
     p.add_argument("--seq_perf_tsv",      default="")
     p.add_argument("--tool_versions_tsv", default="")
 
-    # Optional branding — fail gracefully if absent
+    # Optional branding: fail gracefully if absent
     p.add_argument("--logo_path",         default="")
     p.add_argument("--favicon_path",      default="")
     p.add_argument("--minknow_version",   default="",
                    help="MinKNOW version string (from config); blank = 'not recorded'")
     p.add_argument("--meth_clinical",     default="",
-                   help="Clinical methylation screening TSV (from check_clinical_methylation.py)")
+                   help="Clinical methylation screening TSV (not used by the pipeline rules)")
     p.add_argument("--compound_hets",     default="",
-                   help="Compound het candidates TSV (from annotate_phasing.py)")
+                   help="Compound het candidates TSV (not used by the pipeline rules)")
     p.add_argument("--tree_dir",          default="",
-                   help="decision-tree output folder (classify_small_variants.py); replaces the old "
-                        "SNV / indel / SV shortlist sections")
+                   help="decision-tree output folder (classify_small_variants.py)")
     p.add_argument("--sv_dosage",         default="",
                    help="SV dosage table (sv_dosage_annotate.py), shown with --tree_dir")
 
@@ -168,7 +167,7 @@ def resolve_report_date(report_date_arg):
 
 
 # =============================================================================
-# SECTION A — SEQUENCING SUMMARY
+# SECTION A: SEQUENCING SUMMARY
 # Compact assay facts only. NO sequencing metrics (those live in Section C).
 # =============================================================================
 
@@ -177,7 +176,7 @@ def build_seq_summary_block(args):
     Four compact rows: Instrument, Library, Targeting, Run ID.
     MinKNOW version shown if configured; otherwise 'not recorded'.
     """
-    # Instrument + MinKNOW version — shown only when known; no hardcoded fallback.
+    # Instrument + MinKNOW version: shown only when known; no hardcoded fallback.
     platform = (args.platform or "").strip()
     minknow  = getattr(args, "minknow_version", "").strip()
     if platform and minknow:
@@ -187,7 +186,7 @@ def build_seq_summary_block(args):
     else:
         instrument_val = "<span class='dim'>not recorded</span>"
 
-    # Library — shown only when known; no hardcoded kit or date.
+    # Library: shown only when known; no hardcoded kit or date.
     library = (args.library or "").strip()
     library_val = library if library else "<span class='dim'>not recorded</span>"
 
@@ -222,7 +221,7 @@ def build_seq_summary_block(args):
 
 
 # =============================================================================
-# SECTION B — ANALYSIS SOFTWARE
+# SECTION B: ANALYSIS SOFTWARE
 # One row per tool, six tools, no samtools.
 # Versions from tool_versions.tsv; models from TSV or static lookup.
 # =============================================================================
@@ -245,7 +244,7 @@ _STATIC_NOTES = {
     "minimap2": "map-ont; hg38",
 }
 
-_EM_DASH = "<span class='dim'>\u2014</span>"
+_EM_DASH = "<span class='dim'>\u2013</span>"
 
 
 def build_software_table(tool_versions_path):
@@ -300,7 +299,7 @@ def build_software_table(tool_versions_path):
 
 
 # =============================================================================
-# SECTION C — SEQUENCING PERFORMANCE
+# SECTION C: SEQUENCING PERFORMANCE
 # Side-by-side whole vs targeted metrics. ONLY here; not in Section A.
 # =============================================================================
 
@@ -315,13 +314,16 @@ _PERF_LABELS = {
 
 
 def build_perf_table(tsv_path, mode="panel"):
-    """Performance table. 3 columns for panel mode, 2 columns for WGS."""
+    """Performance table. 3 columns for panel mode and for WGS with the decision tree (reads in the
+    gene-table genes), 2 columns for WGS without it."""
     if not opt(tsv_path):
         return ""
 
     rows = read_tsv_dicts(tsv_path)
 
-    if mode == "wgs":
+    # WGS with the decision tree: the second column is the reads in the genes of the gene table
+    has_targ = any((r.get("targeted_regions", "") or "").strip() not in ("", "\u2014", "\u2013", "NA") for r in rows)
+    if mode == "wgs" and not has_targ:
         h = ("<table class='perf-table'>"
              "<thead><tr>"
              "<th>Metric</th><th>Whole genome</th>"
@@ -342,7 +344,7 @@ def build_perf_table(tsv_path, mode="panel"):
     else:
         h = ("<table class='perf-table'>"
              "<thead><tr>"
-             "<th>Metric</th><th>Whole dataset</th><th>Targeted regions</th>"
+             "<th>Metric</th><th>Whole dataset</th><th>" + ("Gene-table genes" if mode == "wgs" else "Targeted regions") + "</th>"
              "</tr></thead><tbody>")
 
         for r in rows:
@@ -366,7 +368,7 @@ def build_perf_table(tsv_path, mode="panel"):
 
 
 # =============================================================================
-# SECTION D — TARGET ENRICHMENT SUMMARY
+# SECTION D: TARGET ENRICHMENT SUMMARY
 # Three computed metrics from sequencing_performance.tsv; no extra data needed.
 # =============================================================================
 
@@ -407,7 +409,7 @@ def build_enrichment_block(tsv_path, mosdepth_path=""):
     approximates from yield / region size.
     """
     if not opt(tsv_path):
-        print("  [enrichment] seq_perf_tsv absent — enrichment block skipped", file=sys.stderr)
+        print("  [enrichment] seq_perf_tsv absent: enrichment block skipped", file=sys.stderr)
         return ""
 
     by_metric = {r.get("metric", ""): r for r in read_tsv_dicts(tsv_path)}
@@ -431,7 +433,7 @@ def build_enrichment_block(tsv_path, mosdepth_path=""):
     if whole_yield and targ_yield and whole_yield > 0:
         items.append(f"<strong>{targ_yield / whole_yield * 100:.2f}%</strong> of yield retained")
 
-    # Depth enrichment — prefer real mosdepth values
+    # Depth enrichment: prefer real mosdepth values
     depths = read_mosdepth_summary(mosdepth_path)
     if depths:
         whole_depth = depths["whole_depth"]
@@ -506,7 +508,7 @@ def _badge(text, colour):
 def _filter_badge(val):
     """Colour-coded FILTER badge: green for PASS, amber for anything else."""
     if not val or val in ("", "."):
-        return "<em class='dim'>—</em>"
+        return "<em class='dim'>–</em>"
     colour = "#27ae60" if val.upper() == "PASS" else "#e67e22"
     return _badge(val, colour)
 
@@ -515,13 +517,13 @@ def _spliceai_badge(val):
     """
     Colour-coded SpliceAI max delta score badge.
     <0.2 = grey (likely benign splicing effect)
-    0.2-0.49 = amber (possible splicing effect — review)
+    0.2-0.49 = amber (possible splicing effect: review)
     >=0.5 = red (likely pathogenic splicing impact)
     Returns em-dash if missing/non-numeric.
     """
     f = safe_float(val)
     if f is None or val in ("", "-", "."):
-        return "<em class='dim'>—</em>"
+        return "<em class='dim'>–</em>"
     if f >= 0.5:
         colour = "#c0392b"
         label  = f"{f:.3f} ⚠"
@@ -539,10 +541,10 @@ def _avi_badge(val):
     try:
         score = float(val)
     except (ValueError, TypeError):
-        return "<em class='dim'>—</em>"
+        return "<em class='dim'>–</em>"
     import math
     if math.isnan(score):
-        return "<em class='dim'>—</em>"
+        return "<em class='dim'>–</em>"
     if score >= 30:
         color, label = "#c0392b", "Very High"
     elif score >= 20:
@@ -655,7 +657,7 @@ def _meth_context_detail(r):
 
 def build_clinical_methylation_panel(meth_clinical_path):
     """Build the clinical methylation screening panel for the report.
-    Reads the TSV from check_clinical_methylation.py and renders a compact table."""
+    Reads a clinical methylation TSV and renders a compact table."""
     if not opt(meth_clinical_path):
         return ""
 
@@ -709,7 +711,7 @@ def build_clinical_methylation_panel(meth_clinical_path):
             mean_val = float(mean_pct)
             mean_display = f"{mean_val:.1f}%"
         except (ValueError, TypeError):
-            mean_display = "—"
+            mean_display = "–"
 
         row_style = "background:#fdf2f2;" if status == "ABNORMAL" else ""
 
@@ -939,8 +941,7 @@ def _snv_shortlist_table(rows, igv_data=None):
         imp  = r.get("impact", "")
         clin = r.get("clinvar", "no_data")
 
-        # exon_intron is pre-computed by snv_process.py — read directly
-        # Filter is pre-computed from VCF col 6 by snv_process.py — read directly
+        # exon_intron and Filter are read directly from the input table
 
         _AC = {"Pathogenic":"#c0392b","Likely Pathogenic":"#e67e22","VUS":"#2471a3","Likely Benign":"#27ae60","Benign":"#27ae60"}
         def cell(col, _r=r, _imp=imp, _clin=clin):
@@ -989,8 +990,8 @@ def _snv_shortlist_table(rows, igv_data=None):
                     "shared":        "Clair3 and DeepVariant",
                     "clair3_only":   "Clair3 only",
                     "deepvariant_only": "DeepVariant only",
-                }.get(grp, grp if grp else "—")
-                val_html = caller_label if caller_label else "<em class='dim'>—</em>"
+                }.get(grp, grp if grp else "–")
+                val_html = caller_label if caller_label else "<em class='dim'>–</em>"
                 return f"<div><span class='det-label'{_tooltip(label)}>{label}:</span> {val_html}</div>"
             if col == "_omim_link":
                 omim_id = _r.get("omim_gene_id", "")
@@ -999,7 +1000,7 @@ def _snv_shortlist_table(rows, igv_data=None):
                     return f"<div><span class='det-label'{_tooltip(label)}>{label}:</span> <a href='{url}' target='_blank' style='color:#2471a3;font-size:11px'>{omim_id} ↗</a></div>"
                 return ""
             val = _r.get(col, "")
-            val_html = val if (val and val not in ("-", ".")) else "<em class='dim'>—</em>"
+            val_html = val if (val and val not in ("-", ".")) else "<em class='dim'>–</em>"
             return f"<div><span class='det-label'{_tooltip(label)}>{label}:</span> {val_html}</div>"
 
         # Build new 3-column panel
@@ -1050,7 +1051,7 @@ def _snv_shortlist_table(rows, igv_data=None):
         col2_html += _meth_context_detail(r)
         bot_html  = "".join(det_div(l, c) for l, c in bot_items)
 
-        # IGV image — parse from variant key "19_35850409_T/A"
+        # IGV image: parse from variant key "19_35850409_T/A"
         variant_key = r.get("variant", "")
         try:
             vparts = variant_key.split("_")
@@ -1084,7 +1085,7 @@ _igv_data = {}
 TOOLTIPS = {
     "Allele fraction":   "Proportion of reads supporting the variant allele (0=reference, 1=all reads show variant)",
     "QUAL":              "Phred-scaled quality score: confidence that the variant is real (higher = more confident)",
-    "Filter":            "PASS = variant passed all variant caller quality filters (minimum depth, allele fraction, strand bias, base quality). LowQual = called but below quality threshold — treat with caution. Other values indicate specific filter criteria failed.",
+    "Filter":            "PASS = variant passed all variant caller quality filters (minimum depth, allele fraction, strand bias, base quality). LowQual = called but below quality threshold: treat with caution. Other values indicate specific filter criteria failed.",
     "Variant callers":   "Which variant callers detected this SNV. Shared = both Clair3 and DeepVariant agree",
     "Max pop. AF":       "Highest allele frequency across all gnomAD populations (common variants have high AF)",
     "gnomAD exome AF":   "Allele frequency in gnomAD exomes (200,000+ general population individuals)",
@@ -1104,7 +1105,7 @@ TOOLTIPS = {
     "ACMG-lite class":   "Simplified ACMG classification based on available evidence (PVS1, PM2, PP3, BA1, BP4, BP7). Not a substitute for full clinical ACMG review.",
     "ACMG evidence":     "ACMG criteria codes applied: PVS1=null variant, PM2=rare in population, PP3=computational pathogenic, BA1=common in population, BP4=computational benign",
     "Phenotype group":   "Clinical phenotype group associated with this gene",
-    "OMIM":              "Online Mendelian Inheritance in Man — authoritative database of human genes and genetic disorders. Click to open the gene entry in OMIM.",
+    "OMIM":              "Online Mendelian Inheritance in Man: authoritative database of human genes and genetic disorders. Click to open the gene entry in OMIM.",
     "sv_type":           "Type of structural variant: DEL=deletion, INS=insertion, INV=inversion, DUP=duplication",
     "size_bp":           "Size of the structural variant in base pairs",
     "support":           "Number of reads supporting this structural variant",
@@ -1192,7 +1193,7 @@ def build_clinical_summary(snv_shortlist_path, indel_shortlist_path, sv_shortlis
 </div>"""
 
 def _hl_tiles(items):
-    """Headline stat tiles — a handful of high-signal numbers as a horizontal band."""
+    """Headline stat tiles: a handful of high-signal numbers as a horizontal band."""
     cells = "".join(
         f"<div class='hl-item'><span class='hl-num' style='color:{color}'>{val}</span>"
         f"<span class='hl-lbl'>{label}</span></div>"
@@ -1219,7 +1220,7 @@ def _combined_stats_panel(summary_rows, section="snv", shortlist_rows=None, clin
         if cat and lbl:
             sv_kv[f"{cat}_{lbl}"] = cnt
 
-    shortlist_str = str(len(shortlist_rows)) if shortlist_rows is not None else "—"
+    shortlist_str = str(len(shortlist_rows)) if shortlist_rows is not None else "–"
 
     def to_int(v):
         try:
@@ -1271,31 +1272,31 @@ def _combined_stats_panel(summary_rows, section="snv", shortlist_rows=None, clin
 
     if section == "snv":
         callers_h += sep("Variant Callers")
-        callers_h += row("Clair3 total",      kv.get("clair3_total","—"),                       stripe=True)
-        callers_h += row("DeepVariant total",  kv.get("deepvariant_total","—"),                  stripe=False)
-        callers_h += row("Both callers",       kv.get("shared","—"), color="#145a32", bold=True, stripe=True)
-        callers_h += row("Clair3 only",        kv.get("clair3_only","—"), color="#2471a3",       stripe=False)
-        callers_h += row("DeepVariant only",   kv.get("deepvariant_only","—"), color="#2471a3",  stripe=True)
+        callers_h += row("Clair3 total",      kv.get("clair3_total","–"),                       stripe=True)
+        callers_h += row("DeepVariant total",  kv.get("deepvariant_total","–"),                  stripe=False)
+        callers_h += row("Both callers",       kv.get("shared","–"), color="#145a32", bold=True, stripe=True)
+        callers_h += row("Clair3 only",        kv.get("clair3_only","–"), color="#2471a3",       stripe=False)
+        callers_h += row("DeepVariant only",   kv.get("deepvariant_only","–"), color="#2471a3",  stripe=True)
         callers_h += sep("VEP Impact")
-        callers_h += row("HIGH / MODERATE",    kv.get("impact_high_moderate","—"), color="#b7770d", bold=True, stripe=False)
-        hl_both   = (kv.get("shared","—"), "Both callers", "#145a32")
-        hl_extra  = (kv.get("impact_high_moderate","—"), "HIGH / MODERATE", "#b7770d")
-        hl_fourth = (str(clinvar_path_lp) if clinvar_rows else "—", "ClinVar Path / Likely Path", "#c0392b")
+        callers_h += row("HIGH / MODERATE",    kv.get("impact_high_moderate","–"), color="#b7770d", bold=True, stripe=False)
+        hl_both   = (kv.get("shared","–"), "Both callers", "#145a32")
+        hl_extra  = (kv.get("impact_high_moderate","–"), "HIGH / MODERATE", "#b7770d")
+        hl_fourth = (str(clinvar_path_lp) if clinvar_rows else "–", "ClinVar Path / Likely Path", "#c0392b")
 
     elif section == "indel":
         callers_h += sep("Variant Callers")
-        callers_h += row("Clair3 total",       kv.get("clair3_total","—"),                       stripe=True)
-        callers_h += row("DeepVariant total",   kv.get("deepvariant_total","—"),                 stripe=False)
-        callers_h += row("Both callers",        kv.get("clair3_and_deepvariant","—"), color="#145a32", bold=True, stripe=True)
-        callers_h += row("Clair3 only",         kv.get("clair3_only","—"), color="#2471a3",      stripe=False)
-        callers_h += row("DeepVariant only",    kv.get("deepvariant_only","—"), color="#2471a3",  stripe=True)
+        callers_h += row("Clair3 total",       kv.get("clair3_total","–"),                       stripe=True)
+        callers_h += row("DeepVariant total",   kv.get("deepvariant_total","–"),                 stripe=False)
+        callers_h += row("Both callers",        kv.get("clair3_and_deepvariant","–"), color="#145a32", bold=True, stripe=True)
+        callers_h += row("Clair3 only",         kv.get("clair3_only","–"), color="#2471a3",      stripe=False)
+        callers_h += row("DeepVariant only",    kv.get("deepvariant_only","–"), color="#2471a3",  stripe=True)
         callers_h += sep("VEP Impact")
-        callers_h += row("HIGH",               kv.get("impact_HIGH","—"), color="#c0392b", bold=True, stripe=False)
-        callers_h += row("MODERATE",           kv.get("impact_MODERATE","—"), color="#b7770d", bold=True, stripe=True)
+        callers_h += row("HIGH",               kv.get("impact_HIGH","–"), color="#c0392b", bold=True, stripe=False)
+        callers_h += row("MODERATE",           kv.get("impact_MODERATE","–"), color="#b7770d", bold=True, stripe=True)
         hm_total = to_int(kv.get("impact_HIGH")) + to_int(kv.get("impact_MODERATE"))
-        hl_both   = (kv.get("clair3_and_deepvariant","—"), "Both callers", "#145a32")
+        hl_both   = (kv.get("clair3_and_deepvariant","–"), "Both callers", "#145a32")
         hl_extra  = (str(hm_total), "HIGH + MODERATE", "#b7770d")
-        hl_fourth = (str(clinvar_path_lp) if clinvar_rows else "—", "ClinVar Path / Likely Path", "#c0392b")
+        hl_fourth = (str(clinvar_path_lp) if clinvar_rows else "–", "ClinVar Path / Likely Path", "#c0392b")
 
     elif section == "sv":
         both     = sv_kv.get("callers_Sniffles+CuteSV", "0")
@@ -1304,15 +1305,15 @@ def _combined_stats_panel(summary_rows, section="snv", shortlist_rows=None, clin
         total_sv   = to_int(both) + to_int(sniffles) + to_int(cutesv)
         sniffles_t = to_int(both) + to_int(sniffles)
         cutesv_t   = to_int(both) + to_int(cutesv)
-        # SV location categories — counted across the whole called set (not
+        # SV location categories: counted across the whole called set (not
         # just the shortlist), from the summary TSV. This is the one section
         # where that full-population breakdown is already computed upstream.
-        exon_cds     = sv_kv.get("location_Exon/CDS", "—")
-        utr5         = sv_kv.get("location_UTR5", "—")
-        utr3         = sv_kv.get("location_UTR3", "—")
-        intronic     = sv_kv.get("location_Intron", "—")
-        flanking_up  = sv_kv.get("location_Flanking UP", "—")
-        flanking_dn  = sv_kv.get("location_Flanking Down", "—")
+        exon_cds     = sv_kv.get("location_Exon/CDS", "–")
+        utr5         = sv_kv.get("location_UTR5", "–")
+        utr3         = sv_kv.get("location_UTR3", "–")
+        intronic     = sv_kv.get("location_Intron", "–")
+        flanking_up  = sv_kv.get("location_Flanking UP", "–")
+        flanking_dn  = sv_kv.get("location_Flanking Down", "–")
         callers_h += sep("Variant Callers")
         callers_h += row("Total SVs",          str(total_sv),                                    stripe=True)
         callers_h += row("Sniffles total",      str(sniffles_t),                                 stripe=False)
@@ -1386,7 +1387,7 @@ def _clinvar_mini_table(rows):
 
 
 def _caller_stats_panel(rows, section="snv", shortlist_rows=None):
-    """Compact Caller Statistics panel — consistent width/position across all sections."""
+    """Compact Caller Statistics panel: consistent width/position across all sections."""
     kv = {r.get("metric", ""): r.get("count", "") for r in rows}
     sv_kv = {}
     for r in rows:
@@ -1396,7 +1397,7 @@ def _caller_stats_panel(rows, section="snv", shortlist_rows=None):
         if cat and lbl:
             sv_kv[f"{cat}_{lbl}"] = cnt
 
-    shortlist_count = str(len(shortlist_rows)) if shortlist_rows is not None else "—"
+    shortlist_count = str(len(shortlist_rows)) if shortlist_rows is not None else "–"
 
     def row(label, val, color="#222", bold=False, stripe=False):
         bg = "background:#f0f4f8;" if stripe else "background:#fff;"
@@ -1414,22 +1415,22 @@ def _caller_stats_panel(rows, section="snv", shortlist_rows=None):
 
     if section == "snv":
         h += sep("Variant Callers")
-        h += row("Clair3 total",          kv.get("clair3_total","—"),                        stripe=True)
-        h += row("DeepVariant total",      kv.get("deepvariant_total","—"),                   stripe=False)
-        h += row("Both callers",           kv.get("shared","—"), color="#145a32", bold=True,  stripe=True)
-        h += row("Clair3 only",            kv.get("clair3_only","—"), color="#2471a3",        stripe=False)
-        h += row("DeepVariant only",       kv.get("deepvariant_only","—"), color="#2471a3",   stripe=True)
+        h += row("Clair3 total",          kv.get("clair3_total","–"),                        stripe=True)
+        h += row("DeepVariant total",      kv.get("deepvariant_total","–"),                   stripe=False)
+        h += row("Both callers",           kv.get("shared","–"), color="#145a32", bold=True,  stripe=True)
+        h += row("Clair3 only",            kv.get("clair3_only","–"), color="#2471a3",        stripe=False)
+        h += row("DeepVariant only",       kv.get("deepvariant_only","–"), color="#2471a3",   stripe=True)
         h += sep("VEP Impact")
-        h += row("HIGH / MODERATE",        kv.get("impact_high_moderate","—"), color="#b7770d", bold=True, stripe=False)
+        h += row("HIGH / MODERATE",        kv.get("impact_high_moderate","–"), color="#b7770d", bold=True, stripe=False)
         h += sep("Shortlist")
         h += row("Shortlisted SNVs",       shortlist_count, color="#1a4b7a", bold=True,       stripe=True)
 
     elif section == "indel":
-        c3_total   = kv.get("clair3_total","—")
-        dv_total   = kv.get("deepvariant_total","—")
-        concordant = kv.get("clair3_and_deepvariant","—")
-        c3_only    = kv.get("clair3_only","—")
-        dv_only    = kv.get("deepvariant_only","—")
+        c3_total   = kv.get("clair3_total","–")
+        dv_total   = kv.get("deepvariant_total","–")
+        concordant = kv.get("clair3_and_deepvariant","–")
+        c3_only    = kv.get("clair3_only","–")
+        dv_only    = kv.get("deepvariant_only","–")
         h += sep("Variant Callers")
         h += row("Clair3 total",           c3_total,                                          stripe=True)
         h += row("DeepVariant total",       dv_total,                                         stripe=False)
@@ -1437,8 +1438,8 @@ def _caller_stats_panel(rows, section="snv", shortlist_rows=None):
         h += row("Clair3 only",             c3_only,   color="#2471a3",                       stripe=False)
         h += row("DeepVariant only",        dv_only,   color="#2471a3",                       stripe=True)
         h += sep("VEP Impact")
-        h += row("HIGH",                    kv.get("impact_HIGH","—"), color="#c0392b", bold=True,  stripe=False)
-        h += row("MODERATE",               kv.get("impact_MODERATE","—"), color="#b7770d", bold=True, stripe=True)
+        h += row("HIGH",                    kv.get("impact_HIGH","–"), color="#c0392b", bold=True,  stripe=False)
+        h += row("MODERATE",               kv.get("impact_MODERATE","–"), color="#b7770d", bold=True, stripe=True)
         h += sep("Shortlist")
         h += row("Shortlisted indels",      shortlist_count, color="#1a4b7a", bold=True,      stripe=False)
 
@@ -1452,9 +1453,9 @@ def _caller_stats_panel(rows, section="snv", shortlist_rows=None):
             cutesv_total   = int(both or 0) + int(cutesv or 0)
         except:
             total_sv = 0; sniffles_total = 0; cutesv_total = 0
-        intronic = sv_kv.get("location_Intron", "—")
-        flanking_up = sv_kv.get("location_Flanking UP", "—")
-        flanking_down = sv_kv.get("location_Flanking Down", "—")
+        intronic = sv_kv.get("location_Intron", "–")
+        flanking_up = sv_kv.get("location_Flanking UP", "–")
+        flanking_down = sv_kv.get("location_Flanking Down", "–")
         h += sep("Variant Callers")
         h += row("Total SVs",              str(total_sv),                                      stripe=True)
         h += row("Sniffles total",          str(sniffles_total),                                stripe=False)
@@ -1510,7 +1511,7 @@ def build_snv_section(snv_summary_path, snv_clinvar_path, snv_shortlist_path):
             "<div class='shortlist-block'>"
             "<h3 class='sh'>Shortlisted Variants</h3>"
             "<p class='note'>Click a row to expand full annotation and disease context. "
-            "Fields showing \u2014 were not available in the VEP output for this transcript.</p>"
+            "Fields showing \u2013 were not available in the VEP output for this transcript.</p>"
             + _snv_shortlist_table(read_tsv_dicts(snv_shortlist_path), igv_data=_igv_data)
             + "</div>"
         )
@@ -1599,7 +1600,7 @@ def _indel_shortlist_table(rows):
 
     # Pre-process rows: build variant_key and normalise clinvar
     for r in rows:
-        # location already in TSV — no derivation needed
+        # location already in TSV: no derivation needed
         if not r.get("variant_key"):
             chrom = r.get("chrom", r.get("CHROM", ""))
             pos   = r.get("pos",   r.get("POS",   ""))
@@ -1662,7 +1663,7 @@ def _indel_shortlist_table(rows):
                     return f"<div><span class='det-label'{_tooltip(label)}>{label}:</span> <a href='{url}' target='_blank' style='color:#2471a3;font-size:11px'>{omim_id} ↗</a></div>"
                 return ""
             val = _r.get(col, "")
-            val_html = val if (val and val not in ("-", ".")) else "<em class='dim'>—</em>"
+            val_html = val if (val and val not in ("-", ".")) else "<em class='dim'>–</em>"
             return f"<div><span class='det-label'{_tooltip(label)}>{label}:</span> {val_html}</div>"
 
         # 3-column layout matching SNV panel
@@ -1757,7 +1758,7 @@ def build_indel_section(indel_summary_path, indel_shortlist_path, indel_clinvar_
             "<div class='shortlist-block'>"
             "<h3 class='sh'>Shortlisted Indels</h3>"
             "<p class='note'>Click a row to expand full annotation and disease context. "
-            "Fields showing \u2014 were not available in the VEP output for this transcript.</p>"
+            "Fields showing \u2013 were not available in the VEP output for this transcript.</p>"
             + _indel_shortlist_table(read_tsv_dicts(indel_shortlist_path))
             + "</div>"
         )
@@ -1773,7 +1774,7 @@ def build_indel_section(indel_summary_path, indel_shortlist_path, indel_clinvar_
 # Summary table + expandable shortlist. Mirrors SNV/indel section structure.
 # =============================================================================
 
-# Location badge colours — exon=amber, intron=steel blue, flanking=dark green
+# Location badge colours: exon=amber, intron=steel blue, flanking=dark green
 _LC = {
     # Gradient: red (high impact) -> orange -> yellow -> blue (low impact)
     "Exon/CDS":      "#c0392b",  # red
@@ -1816,7 +1817,7 @@ def _sv_shortlist_table(rows):
     if not rows:
         return "<p class='note'>No SVs in exonic or intronic regions met the shortlist criteria.</p>"
 
-    # ── Visible columns — kept lean, mirrors SNV/indel pattern ──────────────
+    # ── Visible columns: kept lean, mirrors SNV/indel pattern ──────────────
     vis_cols = ["gene", "sv_type", "size_bp", "location", "callers"]
     vis_labels = {
         "gene":     "Gene",
@@ -1885,10 +1886,10 @@ def _sv_shortlist_table(rows):
                     return f"<div><span class='det-label'{_tooltip(label)}>{label}:</span> <a href='{url}' target='_blank' style='color:#2471a3;font-size:11px'>{omim_id} ↗</a></div>"
                 return ""
             val = _r.get(col, "")
-            val_html = str(val) if (val not in ("", "-", ".", None, 0) or col in ("support", "depth")) else "<em class='dim'>—</em>"
+            val_html = str(val) if (val not in ("", "-", ".", None, 0) or col in ("support", "depth")) else "<em class='dim'>–</em>"
             # Format 0 depth/support as dim dash too
             if col in ("support", "depth") and str(val) == "0":
-                val_html = "<em class='dim'>—</em>"
+                val_html = "<em class='dim'>–</em>"
             return f"<div><span class='det-label'{_tooltip(label)}>{label}:</span> {val_html}</div>"
 
         # 3-column layout matching SNV panel
@@ -2081,7 +2082,7 @@ def build_recovery_plot(recovery_tsv_path):
 
 
 # =============================================================================
-# CSS  — complete, consistent, no orphan rules
+# CSS : complete, consistent, no orphan rules
 # =============================================================================
 
 CSS = """
@@ -2165,7 +2166,7 @@ body{font-family:'Segoe UI',Arial,sans-serif;background:#f4f6f9;color:#222;font-
 .ct td{padding:3px 8px;border-bottom:1px solid #f4f4f4}
 .ct tr:last-child td{border-bottom:none}
 
-/* SNV / Indel shortlist table — shared across both sections */
+/* SNV / Indel shortlist table: shared across both sections */
 .ssl{border-collapse:collapse;width:100%;font-size:12px;margin-bottom:12px}
 .ssl th{background:#f0f4fa;color:#1a4b7a;font-weight:600;padding:5px 8px;border-bottom:2px solid #c5d8f0;text-align:left;white-space:nowrap}
 .ssl td{padding:4px 8px;border-bottom:1px solid #f4f4f4;vertical-align:top}
@@ -2204,13 +2205,13 @@ span.tooltip-label:hover{color:#e67e22!important;text-decoration:underline dotte
 .tt-box{display:none;position:fixed;background:#1a1a2e;color:#fff;padding:6px 10px;border-radius:5px;font-size:11px;font-weight:400;max-width:280px;z-index:9999;pointer-events:none;line-height:1.4;box-shadow:0 2px 8px rgba(0,0,0,0.3)}
 .ei{color:#aaa;font-size:9px;text-align:center;user-select:none;padding-top:5px}
 
-/* Headline stat tiles — horizontal band at the top of each variant section */
+/* Headline stat tiles: horizontal band at the top of each variant section */
 .hl-tiles{display:flex;flex-wrap:wrap;gap:10px;margin:2px 0 14px}
 .hl-item{flex:1 1 150px;min-width:130px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;background:#f7f9fc;border:1px solid #dde3ed;border-radius:6px;padding:10px 8px}
 .hl-num{font-size:22px;font-weight:800}
 .hl-lbl{font-size:10px;color:#555;font-weight:600;text-align:center;text-transform:uppercase;letter-spacing:.03em}
 
-/* Variant Callers / Location / ClinVar breakdown panels — flow left to right,
+/* Variant Callers / Location / ClinVar breakdown panels: flow left to right,
    each capped at a sane width so a lone or short panel never stretches out
    to fill the row (no forced-height hacks, no empty-middle stretching) */
 .panel-row{display:flex;flex-wrap:wrap;gap:14px;margin-bottom:16px;align-items:flex-start}
@@ -2219,11 +2220,11 @@ span.tooltip-label:hover{color:#e67e22!important;text-decoration:underline dotte
 .stat-panel-tbl{width:100%;border-collapse:collapse}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:3px}
 
-/* Shortlisted Variants — the hero table of each section */
+/* Shortlisted Variants: the hero table of each section */
 .shortlist-block{margin-top:6px}
 .sh{font-size:.9em;font-weight:800;color:#fff;background:#1a4b7a;margin:0;padding:8px 12px;border-radius:6px 6px 0 0;text-transform:uppercase;letter-spacing:.06em;border-bottom:3px solid #e8a020}
 
-/* Analysis Methods — quiet, subdued expander below the shortlist table */
+/* Analysis Methods: quiet, subdued expander below the shortlist table */
 .methods-details{margin-top:16px;font-size:11px;color:#8a96a8}
 .methods-details summary{cursor:pointer;font-weight:600;color:#8a96a8;list-style:none;padding:3px 0;user-select:none;font-size:11px}
 .methods-details summary::-webkit-details-marker{display:none}
@@ -2270,7 +2271,7 @@ span.tooltip-label:hover{color:#e67e22!important;text-decoration:underline dotte
 """
 
 # =============================================================================
-# JAVASCRIPT — single function for SNV row expand/collapse
+# JAVASCRIPT: single function for SNV row expand/collapse
 # =============================================================================
 
 JS = """<script>
@@ -2286,7 +2287,7 @@ function snvToggle(rowId, iconIdx) {
     if (icon) icon.innerHTML = '&#9654;';
   }
 }
-  // Custom instant tooltip — uses event delegation to work with hidden rows
+  // Custom instant tooltip: uses event delegation to work with hidden rows
   var ttBox = document.createElement('div');
   ttBox.className = 'tt-box';
   document.body.appendChild(ttBox);
@@ -2357,7 +2358,7 @@ function snvToggle(rowId, iconIdx) {
 # =============================================================================
 
 def build_html(args):
-    # Resolve report date — replace any placeholder with today's date
+    # Resolve report date: replace any placeholder with today's date
     report_date = resolve_report_date(args.report_date)
 
     # Shared-target note
@@ -2372,7 +2373,7 @@ def build_html(args):
     qc_uri  = b64_uri(args.qc_plot)
     cov_uri = b64_uri(args.cov_plot)
 
-    # Logo / favicon — both fail gracefully
+    # Logo / favicon: both fail gracefully
     logo_html    = ""
     favicon_html = ""
 
@@ -2412,7 +2413,7 @@ def build_html(args):
             left_html += "<div class='sec-title'>Target Enrichment</div>"
             left_html += enrich_html
 
-    # ── Remapping plot — R-generated PNG preferred, SVG fallback ────────────
+    # ── Remapping plot: R-generated PNG preferred, SVG fallback ────────────
     recovery_plot_path = opt(getattr(args, "recovery_plot", ""))
     if recovery_plot_path:
         remap_uri  = b64_uri(recovery_plot_path)
@@ -2455,7 +2456,7 @@ def build_html(args):
             args.sv_summary, args.sv_shortlist
         )
 
-    # ── Decision tree (replaces the old shortlist sections) ──────────
+    # ── Decision tree ──────────
     if getattr(args, "tree_dir", "") and os.path.isdir(args.tree_dir):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import report_tree_section as rts
@@ -2494,7 +2495,7 @@ def build_html(args):
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 {favicon_html}
-<title>SignalScope \u2014 {args.sample}</title>
+<title>SignalScope | {args.sample}</title>
 <style>{CSS}</style>
 </head>
 <body>
@@ -2549,7 +2550,7 @@ def build_html(args):
 </div>
 
 <div class="ft">
-  SignalScope v{args.report_version} &mdash; {report_date} &mdash; {args.sample}
+  SignalScope v{args.report_version} &middot; {report_date} &middot; {args.sample}
 </div>
 
 {JS}

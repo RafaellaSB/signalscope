@@ -13,9 +13,12 @@ import glob
 import html
 import os
 import re
+import sys
 from collections import Counter
 
-TREE_VERSION = "1.10.2"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from signalscope_version import VERSION as TREE_VERSION  # noqa: E402
 
 TIER_STYLE = """
 <style>
@@ -141,7 +144,7 @@ GLOSSARY = {
     "Evidence points": "Evidence points on the Tavtigian 2020 Bayesian scale (PVS1 +8, strong +4, moderate +2, supporting +1, benign criteria negative). Used to rank and explain, not to classify.",
     "Genotype": "0/1 heterozygous, 1/1 homozygous. '|' (1|0 or 0|1) means SignalScope placed the variant on one of the two copies of the region (read-based phasing); '/' means unphased.",
     "Phase set": "Identifier of the phase block: a stretch of DNA in which the reads link the variants to one copy or the other. Two variants with the same phase set and opposite genotypes (1|0 and 0|1) are on different copies (in trans); with the same genotype they are on the same copy (in cis). Variants in different phase sets: phase unknown.",
-    "Phase": "Read-based phase: which of the two copies of the region carries the variant, relative to the other variants of the same phase set. It shows whether two variants are on the same or on different copies; it does not show which parent a copy came from (that needs parental testing). Unphased: the reads did not allow it.",
+    "Phase": "Read-based phase: which of the two copies of the region carries the variant, relative to the other variants of the same phase set. It shows whether two variants are on the same or on different copies; it does not show which parent a copy came from (that needs parental testing). Phase unknown: no read covers both this variant and a nearby heterozygous variant, so the copy cannot be assigned. This is not a quality warning; it matters only when two variants in a recessive gene must be placed in trans. Homozygous variants are on both copies and need no phase.",
     "GQ": "Genotype quality: caller's confidence in the genotype (Phred scale; 20 = 99%, 30 = 99.9%). No minimum when both callers agree; 30 for single-caller calls (20 when only one caller was run).",
     "Depth": "Number of reads covering the position. Tree threshold 8.",
     "Allele fraction": "Fraction of reads carrying the variant (about 0.5 expected for heterozygous, 1.0 for homozygous).",
@@ -150,7 +153,7 @@ GLOSSARY = {
     "Simulation": "Simulated positive control: this real ClinVar pathogenic allele was planted into a synthetic VCF.",
     "ACMG/AMP criteria applied": "ACMG/AMP 2015 criteria (with ClinGen SVI refinements) that the scoring engine applied, with their points. Hover a code for its meaning.",
     "REVEL": "REVEL: missense pathogenicity predictor (0 to 1). Calibrated bands (Pejaver et al. 2022): >= 0.644 supporting, >= 0.773 moderate, >= 0.932 strong pathogenic; <= 0.290 supporting benign.",
-    "SpliceAI (max)": "SpliceAI: deep-learning prediction of splice change (0 to 1), for the variant's own gene. >= 0.2 possible, >= 0.5 likely splice-altering, <= 0.1 no impact. SNV scores only.",
+    "SpliceAI (max)": "SpliceAI: deep-learning prediction of splice change (0 to 1), for the variant's own gene. >= 0.2 possible, >= 0.5 likely splice-altering, <= 0.1 no impact. Precomputed scores cover SNVs and short indels; SpliceAI is run for every other variant in a gene-table gene. 0.00 means scored, no predicted splice change; 'not scored' means SpliceAI could not score the variant.",
     "NMD": "Nonsense-mediated decay: whether the truncated transcript is expected to be degraded (affects how strong a null variant is, PVS1).",
     "LoF mechanism": "Whether loss of function is an established disease mechanism for this gene (ClinGen haploinsufficiency, recessive gene, or reviewed ClinVar null variants). Null variants count as primary evidence only when it is.",
     "Variant": "Variant key: chromosome_position_ref/alt in VEP form (indels without the anchor base, '-' = nothing).",
@@ -190,6 +193,7 @@ GLOSSARY = {
     "Frequency (SV)": "Population frequency of a matching SV in gnomAD-SV v4.1 (short reads) and CoLoRSdb v1.2.0 (long reads, about 1,400 people). Common = above 1% in either: listed. Absent from both: frequency unknown, kept.",
     "Long-read AF": "Frequency of the matching SV in CoLoRSdb v1.2.0 (long-read SV catalogue, about 1,400 individuals). Same matching rules as gnomAD-SV.",
     "Why": "The rules that set the SV tier, in order.",
+    "IGV": "Read view of the SV region from the BAM the variants were called on. Click the image to enlarge.",
     "Second hits": "For a heterozygous SV in a recessive gene: rare small variants or SVs in the same gene with primary evidence, with their phase relative to the SV (in trans, in cis or phase unknown). A pair in cis is not counted as two hits.",
     "Support / VAF": "Supporting reads / variant allele fraction.",
     "Panel genes": "Panel genes overlapped by the SV that are on the ClinGen dosage list (the list this column is built from). Genes ClinGen has not curated appear under Region, not here.",
@@ -242,12 +246,13 @@ TAG_TIPS = [   # (prefix of an evidence tag, explanation)
     ("AD_Alport_spectrum", "COL4A3/COL4A4: a single null variant fits autosomal dominant Alport spectrum disease (variable penetrance, Savige 2022)."),
     ("above_expected_for", "Frequency is higher than expected for this disease and inheritance: check penetrance or a milder phenotype."),
     ("hom_not_seen_in_gnomAD", "Homozygous here but never seen homozygous in gnomAD: check for an artefact or consanguinity."),
+    ("hom_call_but_allele_fraction", "Called homozygous, but fewer than 80% of the reads carry the variant: the genotype is not supported by the reads (often a caller error in a homopolymer, or a mapping artefact). Check in IGV before interpreting."),
     ("ClinVar_benign", "ClinVar says benign but the evidence points disagree: kept for review."),
     ("single_caller", "Found by only one of the two callers: confirm in IGV or by another method."),
 ]
 FUNNEL_TIPS = {
     "1_union_in_panel_genes": "All variants called by either caller in the panel genes (exons and flanks).",
-    "stop_2_hla_mhc": "HLA / MHC genes are highly variable and hard to align: not interpretable with this method.",
+    "stop_2_hla_mhc": "HLA/MHC region (chromosome 6p21): the immune-system genes, the most variable part of the human genome. Reads align poorly against the single reference sequence, which creates false rare variants, so variants here are set aside and listed rather than tiered. 'Outside HLA/MHC' counts the variants that continue in the decision tree.",
     "stop_3_consequence": "Removed: no effect on the protein and no predicted splice change (SpliceAI < 0.2), unless ClinVar P/LP.",
     "stop_4_low_gq_or_depth": "Removed: fewer than 8 reads, or genotype quality < 20 for a call made by one caller only (no GQ minimum when both callers agree).",
     "stop_4_single_caller_low_gq": "Removed: found by only one caller with GQ < 30.",
@@ -446,7 +451,9 @@ def _variant_table(rows, show_second=False, igv=None, igv_fn=None):
         col1 = "".join([
             _det("Genotype", _e(r.get("gt")), expected=True),
             _det("Phase set", _e(r.get("phase_set"))),
-            _det("Phase", "" if r.get("phase_set") else ("<span class='na'>unphased</span>" if "/" in (r.get("gt") or "") else "")),
+            _det("Phase", "" if r.get("phase_set") else (("<span class='na'>homozygous (both copies)</span>"
+                 if (r.get("gt") or "").replace("|", "/") == "1/1" else "<span class='na'>phase unknown</span>")
+                 if "/" in (r.get("gt") or "") else "")),
             _det("GQ", _e(r.get("gq")), expected=True), _det("Depth", _e(r.get("depth")), expected=True),
             _det("Allele fraction", _e(r.get("af"))),
             _det("Callers", _e(r.get("callers")), expected=True),
@@ -626,12 +633,29 @@ def _sv_phase_cell(t):
         return "%s <span class='na'>PS %s</span>" % (_e(g), _e(ps)) if ps else _e(g)
     if g == "1|1":
         return "<span class='na'>homozygous</span>"
-    return "<span class='na'>unphased</span>"
+    return "<span class='na'>phase unknown</span>"
+
+
+IGV_D, IGV_F = {}, None   # IGV manifest and image renderer, set by build_tree_html
+
+
+def _sv_igv(sv):
+    """IGV screenshot for an SV id such as 4_3511844_DEL_53 (manifest key sv:4_3511844_DEL)."""
+    if not IGV_D or not IGV_F or not sv:
+        return "<span class='na'>&ndash;</span>"
+    k = sv[3:] if sv.startswith("chr") else sv
+    parts = k.split("_")
+    base = "_".join(parts[:3]) if len(parts) >= 3 else k
+    for kk in (base, "chr" + base, k, "chr" + k):
+        if IGV_D.get("sv:" + kk):
+            return ("<details><summary style='cursor:pointer;font-size:11px'>show</summary>%s</details>"
+                    % IGV_F(IGV_D["sv:" + kk], "%s IGV" % sv))
+    return "<span class='na' style='font-size:10.5px'>no screenshot</span>"
 
 
 def _svt_table(rows):
     head = ["SV", "Type", "Length", "Gene", "Region", "SV impact", "Callers", "Support / VAF", "Phase (SV)",
-            "Frequency (SV)", "SV tier", "Why", "Second hits"]
+            "Frequency (SV)", "SV tier", "Why", "Second hits", "IGV"]
     h = "<div style='overflow-x:auto'><table class='ssl'><thead><tr>" + "".join(
         "<th>%s</th>" % _tip(_e(c), GLOSSARY.get(c, "")) for c in head) + "</tr></thead><tbody>"
     for t in rows:
@@ -642,7 +666,8 @@ def _svt_table(rows):
                  _e(t.get("impact")), _e(t.get("callers")), "%s / %s" % (_e(t.get("support")), _e(t.get("vaf"))),
                  _sv_phase_cell(t), "<span style='font-size:10.5px'>%s</span>" % _e(t.get("frequency")),
                  _sv_tier_cell(t.get("sv_tier")), "<span style='font-size:10.5px'>%s</span>" % _e(t.get("reasons")),
-                 "<span style='font-size:10.5px'>%s</span>" % (_e(t.get("second_hits")) or "&ndash;")]
+                 "<span style='font-size:10.5px'>%s</span>" % (_e(t.get("second_hits")) or "&ndash;"),
+                 _sv_igv(t.get("sv"))]
         h += "<tr class='smr'>" + "".join("<td>%s</td>" % c for c in cells) + "</tr>"
     return h + "</tbody></table></div>"
 
@@ -714,6 +739,8 @@ def _coverage_html(pre):
 
 
 def build_tree_html(tree_dir, sample, sv_dosage="", igv=None, igv_fn=None):
+    global IGV_D, IGV_F
+    IGV_D, IGV_F = (igv or {}), igv_fn
     pre = os.path.join(tree_dir, sample)
     if not os.path.isfile(pre + ".funnel.tsv"):
         # file prefix differs from the report's sample name (e.g. a spike-in run writes SPIKE.*)
@@ -740,6 +767,10 @@ def build_tree_html(tree_dir, sample, sv_dosage="", igv=None, igv_fn=None):
     sv_flag_nc = [r for r in svs if r.get("dosage_flag") == "yes"
                   and (SVT.get(r.get("sv")) or {}).get("dosage_counted") == "no"]
     sv_flag = [r for r in svs if r.get("dosage_flag") == "yes" and r not in sv_flag_nc]
+    svp_path = sv_dosage[:-len(".sv_dosage.tsv")] + ".sv_phase.tsv" if sv_dosage.endswith(".sv_dosage.tsv") else ""
+    svp = _read(svp_path)
+    no_names = bool(svp) and all("no supporting read names" in (r.get("note") or "")
+                                 for r in svp if (r.get("gt") or "").replace("|", "/") in ("0/1", "1/0"))
     sv_tiered = [t for t in SVT.values() if t.get("sv_tier") in SV_TIER_BADGE]
     sv_tiered.sort(key=lambda t: (list(SV_TIER_BADGE).index(t["sv_tier"]), t.get("gene", "")))
     research = _read(pre + ".research.tsv")
@@ -863,14 +894,16 @@ def build_tree_html(tree_dir, sample, sv_dosage="", igv=None, igv_fn=None):
             out += ("<div class='card mt'><h2>Structural variants: prioritisation</h2>"
                     "<p class='note'>%d SVs &ge; 50 bp after merging Sniffles2 and cuteSV: %d in Tier 1, %d in Tier 2, "
                     "%d in Tier 3; %d listed (low impact, common in gnomAD-SV or CoLoRSdb, fewer than 3 supporting reads, "
-                    "or gene outside the gene table); %d in HLA/MHC. %d of %d heterozygous SVs are phased. "
+                    "or gene outside the gene table); %d in HLA/MHC. %d of %d heterozygous SVs are phased%s. "
                     "%d SVs found by one caller only (at most Tier 3; confirm in IGV).</p>%s"
                     "<div class='tier-h'>ClinGen dosage annotation</div>"
                     "<p class='note'>%d with a dosage flag%s; %d touching a coding exon of a panel gene.</p>%s"
                     "<details class='methods-details'><summary>All structural variants (%d)</summary>%s</details></div>"
                     % (len(SVT), ntier.get("Tier1_high_priority", 0), ntier.get("Tier2_carrier_second_hit_search", 0),
                        ntier.get("Tier3_review", 0), ntier.get("listed", 0), ntier.get("not_interpretable_HLA", 0),
-                       nph, len(het), sum(1 for r in svs if r.get("concordance") not in ("", "both", None)),
+                       nph, len(het), (" (SV phasing not possible: the SV calls list no supporting reads; call SVs "
+                                       "with Sniffles2 --output-rnames and cuteSV --report_readid)") if no_names else "",
+                       sum(1 for r in svs if r.get("concordance") not in ("", "both", None)),
                        tiered, len(sv_flag), (" (%d more not counted: UTR or intron only)" % len(sv_flag_nc)) if sv_flag_nc else "",
                        sum(1 for g in REG.values() if g.get("kind") == "sv" and g.get("exon_disruption")),
                        flagged, len(svs), _sv_table(svs)))

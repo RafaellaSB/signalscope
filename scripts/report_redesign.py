@@ -163,8 +163,8 @@ def readlen_svg(h):
     o.append(area(no, "#8f9aab", 0.22))
     o.append(area(nn, OK, 0.30))
     mo, mn = n50_median(off), n50_median(on)
-    o.append('<rect x="%d" y="%d" width="11" height="11" rx="2" fill="#8f9aab"/><text x="%d" y="%d" font-size="12" fill="%s">Off target (mostly rejected): median %s bp</text>' % (l, H - 40, l + 17, H - 30, INK, f"{mo:,.0f}"))
-    o.append('<rect x="%d" y="%d" width="11" height="11" rx="2" fill="%s"/><text x="%d" y="%d" font-size="12" fill="%s">On target: median %s bp</text>' % (l, H - 20, OK, l + 17, H - 10, INK, f"{mn:,.0f}"))
+    o.append('<rect x="%d" y="%d" width="11" height="11" rx="2" fill="#8f9aab"/><text x="%d" y="%d" font-size="12" fill="%s">%s: median %s bp</text>' % (l, H - 40, l + 17, H - 30, INK, "Outside gene regions" if WGS else "Off target (mostly rejected)", f"{mo:,.0f}"))
+    o.append('<rect x="%d" y="%d" width="11" height="11" rx="2" fill="%s"/><text x="%d" y="%d" font-size="12" fill="%s">%s: median %s bp</text>' % (l, H - 20, OK, l + 17, H - 10, INK, "In gene regions" if WGS else "On target", f"{mn:,.0f}"))
     o.append("</svg>")
     return "".join(o)
 
@@ -224,7 +224,7 @@ TREE_TIPS = ['Every variant called by Clair3 or DeepVariant in the panel genes.'
 def tree_strip(rows):
     v = {k: int(c.replace(",", "") or 0) for k, c in rows}
     k = list(v)
-    st = [("In panel genes", v[k[0]])]
+    st = [("In gene-table genes" if WGS else "In panel genes", v[k[0]])]
     st.append(("Outside HLA/MHC", st[-1][1] - v[k[1]]))
     st.append(("Coding or splice effect", st[-1][1] - v[k[2]]))
     st.append(("Call passes QC", st[-1][1] - sum(v[x] for x in k[3:9])))
@@ -234,7 +234,7 @@ def tree_strip(rows):
     cells = []
     for i, (lab, n) in enumerate(st):
         cls = "ts-cell last" if i == len(st) - 1 else "ts-cell"
-        cells.append('<div class="%s" data-tip="%s"><span class="ts-n">%s</span><span class="ts-l">%s</span></div>' % (cls, esc(TREE_TIPS[i]), f"{n:,}", lab))
+        cells.append('<div class="%s" data-tip="%s"><span class="ts-n">%s</span><span class="ts-l">%s</span></div>' % (cls, esc(TREE_TIPS[i].replace("in the panel genes", "in the gene-table genes") if WGS else TREE_TIPS[i]), f"{n:,}", lab))
     return '<div class="ts">%s</div>' % '<span class="ts-ar">›</span>'.join(cells)
 
 
@@ -415,15 +415,42 @@ tr[onclick]{cursor:pointer}
 """ % dict(INK=INK, NAVY=NAVY, ACC=ACC, MUTED=MUTED, LINE=LINE, WARN=WARN, OK=OK, FONT=FONT)
 
 
+# wording of the shared report sections that only fits a gene panel, replaced in a whole-genome run
+WGS_WORDS = [
+    ("Variants in panel genes (union of callers)", "Variants in gene-table genes (union of callers)"),
+    ("All variants called by either caller in the panel genes (exons and flanks).",
+     "All variants called by either caller in the regions of the gene-table genes that the decision tree looks at."),
+    ("Research track: genes outside the panel", "Research track: genes outside the gene table"),
+    ("Panel genes with a ClinGen dosage score", "Gene-table genes with a ClinGen dosage score"),
+    ("touching a coding exon of a panel gene", "touching a coding exon of a gene-table gene"),
+    ("Any SV touching a coding exon of a panel gene", "Any SV touching a coding exon of a gene-table gene"),
+    ("gene gate (panel gene table)", "gene gate (gene table)"),
+    ("assigned to (MANE Select / canonical transcript of a panel gene)",
+     "assigned to (MANE Select / canonical transcript of a gene-table gene)"),
+    ("Panel genes overlapped by the SV that are on the ClinGen dosage list",
+     "Gene-table genes overlapped by the SV that are on the ClinGen dosage list"),
+    ("The panel target region (from the panel BED used for adaptive sampling) the variant falls in. Targets include "
+     "flanking sequence around each gene, sometimes tens of kb, so a variant can be inside a gene's target but outside "
+     "the gene itself.",
+     "The gene region of the gene table (whole gene with its flanks) the variant falls in, so a variant can be inside a "
+     "gene's region but outside the gene itself."),
+    (" panel genes have every base covered", " genes with coding exons have every base covered"),
+    (">Panel target<", ">Gene region<"),
+]
+
 SHOW_RESEARCH = False
+WGS = False      # whole-genome run: targets are the genes of the gene table, no enrichment
 
 
 def main(report, sample_dir, rl, out, research="research=on", *resources):
-    global SHOW_RESEARCH
+    global SHOW_RESEARCH, WGS
     SHOW_RESEARCH = research != "research=off"
-    for r in resources:                     # name=path pairs (rule tree_report_final)
+    for r in resources:                     # name=path pairs (rule tree_report_final), and mode=panel|wgs
         if "=" in r:
             k, v = r.split("=", 1)
+            if k == "mode":
+                WGS = v == "wgs"
+                continue
             RESOURCES[k] = v
     t = L.parse(report).getroot()
     s = os.path.basename(sample_dir.rstrip("/"))
@@ -455,19 +482,35 @@ def main(report, sample_dir, rl, out, research="research=on", *resources):
           "Enrichment": "Mean depth on target divided by mean depth over the rest of the genome: how strongly adaptive sampling concentrated reads on the panel.",
           "Read N50 on target": "Half of the on-target sequence is in reads at least this long. Long reads help across repeats and pseudogenes and allow phasing.",
           "Coding bases \u2265 30×": "Share of the coding exon bases (\u00b120 bp) with at least 30 reads. The smaller number is the share with at least 8 reads, the minimum for calling a variant."}
+    if WGS:
+        KT.update({
+            "Mean depth, genome": "Average number of reads covering each base of the whole genome.",
+            "Mean depth, gene-table genes": "Average read depth over the genes of the gene table (whole genes with their flanks): the regions the decision tree looks at. The recommended depth is 30×. The count is the number of gene regions with a depth value; the decision tree counts the genes of the gene table, and the coding-exon coverage counts the genes with coding exons, so the three numbers can differ.",
+            "Read N50": "Half of the sequence is in reads at least this long. Long reads help across repeats and pseudogenes and allow phasing."})
     kpi = lambda cls, lab, val, sub: '<div class="kpi %s" data-tip="%s"><div class="k-l">%s</div><div class="k-v">%s</div><div class="k-s">%s</div></div>' % (cls, esc(KT.get(lab, "")), lab, val, sub)
     sx, xa, ya = sex_check(summ)
-    KT["Inferred sex"] = ("From read depth on chromosomes X and Y relative to the autosomes, using the thin genome-wide background of rejected reads. "
+    KT["Inferred sex"] = ("From read depth on chromosomes X and Y relative to the autosomes"
+                          + ("" if WGS else ", using the thin genome-wide background of rejected reads") + ". "
                           "XX: X about 1, Y near 0. XY: X about 0.5, Y clearly above 0. Otherwise uncertain: check the sample.")
-    kpis = ('<div class="kpis">'
-            + kpi("", "Reads sequenced", "%.1f M" % (reads / 1e6), "%.2f Gb in total" % yld)
-            + kpi("", "Reads on target", f"{on_reads:,}", "%.2f%% of all reads" % (100.0 * on_reads / reads))
-            + kpi("ok" if on_mean >= 30 else "warn", "Mean depth on target", "%.1f×" % on_mean, "target 30×" + (" (below)" if on_mean < 30 else ""))
-            + kpi("", "Enrichment", "%.1f×" % (on_mean / bg), "vs %.1f× genome-wide" % bg)
-            + kpi("", "Read N50 on target", "%.1f kb" % (n50_on / 1000), "%.0f bp across all reads" % float(perf["Read_N50_bp"][0]))
-            + kpi("", "Inferred sex", sx, "X/autosome %.2f \u00b7 Y/autosome %.2f" % (xa, ya))
-            + kpi("ok" if b30 / tot >= 0.95 else "warn", "Coding bases ≥ 30×", "%.1f%%" % (100 * b30 / tot), "%.1f%% at ≥ 8× (callable)" % (100 * b8 / tot))
-            + "</div>")
+    if WGS:
+        kpis = ('<div class="kpis">'
+                + kpi("", "Reads sequenced", "%.1f M" % (reads / 1e6), "%.2f Gb in total" % yld)
+                + kpi("ok" if bg >= 30 else "warn", "Mean depth, genome", "%.1f×" % bg, "target 30×" + (" (below)" if bg < 30 else ""))
+                + kpi("ok" if on_mean >= 30 else "warn", "Mean depth, gene-table genes", "%.1f×" % on_mean, "%d gene regions" % len(genes))
+                + kpi("", "Read N50", "%.1f kb" % (float(perf["Read_N50_bp"][0]) / 1000), "%.1f kb in gene regions" % (n50_on / 1000))
+                + kpi("", "Inferred sex", sx, "X/autosome %.2f \u00b7 Y/autosome %.2f" % (xa, ya))
+                + kpi("ok" if b30 / tot >= 0.95 else "warn", "Coding bases ≥ 30×", "%.1f%%" % (100 * b30 / tot), "%.1f%% at ≥ 8× (callable)" % (100 * b8 / tot))
+                + "</div>")
+    else:
+        kpis = ('<div class="kpis">'
+                + kpi("", "Reads sequenced", "%.1f M" % (reads / 1e6), "%.2f Gb in total" % yld)
+                + kpi("", "Reads on target", f"{on_reads:,}", "%.2f%% of all reads" % (100.0 * on_reads / reads))
+                + kpi("ok" if on_mean >= 30 else "warn", "Mean depth on target", "%.1f×" % on_mean, "target 30×" + (" (below)" if on_mean < 30 else ""))
+                + kpi("", "Enrichment", "%.1f×" % (on_mean / bg), "vs %.1f× genome-wide" % bg)
+                + kpi("", "Read N50 on target", "%.1f kb" % (n50_on / 1000), "%.0f bp across all reads" % float(perf["Read_N50_bp"][0]))
+                + kpi("", "Inferred sex", sx, "X/autosome %.2f \u00b7 Y/autosome %.2f" % (xa, ya))
+                + kpi("ok" if b30 / tot >= 0.95 else "warn", "Coding bases ≥ 30×", "%.1f%%" % (100 * b30 / tot), "%.1f%% at ≥ 8× (callable)" % (100 * b8 / tot))
+                + "</div>")
     nlow = sum(1 for x in genes if x[1] < 30)
     xy = [x for x in genes if x[2].replace("chr", "") in ("X", "Y")]
     if not xy:
@@ -482,7 +525,7 @@ def main(report, sample_dir, rl, out, research="research=on", *resources):
         chart = '<div class="cov-flex"><div class="cov-main">%s</div>%s</div>' % (coverage_svg(genes, 1080), lowest_list(genes))
     else:
         chart = coverage_svg(genes)
-    cov = ('<div class="card"><h2>Coverage across target genes%s</h2>' % info("Each bar is one target gene: its average read depth over the whole gene region. Colours show the depth band. A red dot under a bar means some of that gene's coding bases have fewer than 8 reads, even if its average is higher. Hover a bar for details.")) + (
+    cov = ('<div class="card"><h2>Coverage across %s%s</h2>' % ("gene-table genes" if WGS else "target genes", info("Each bar is one target gene: its average read depth over the whole gene region. Colours show the depth band. A red dot under a bar means some of that gene's coding bases have fewer than 8 reads, even if its average is higher. Hover a bar for details."))) + (
            '<p class="cap">Mean depth over each target region (whole gene: exons and introns), sorted from lowest. '
            '%d of %d targets are below 30×.%s Hover a bar for its value.</p>%s'
            '<div class="legend"><span><i style="background:%s"></i>30× or more</span><span><i style="background:%s"></i>8–29×</span>'
@@ -491,19 +534,22 @@ def main(report, sample_dir, rl, out, research="research=on", *resources):
             '<div class="card"><h2>Read length%s</h2><p class="cap">Distribution of read lengths; each curve sums to 100%%.</p>%s</div>'
             '<div class="card"><h2>Read quality%s</h2><p class="cap">Basecall quality of all reads.</p>%s</div>'
             '<div class="card"><h2>Callable coding sequence%s</h2>%s</div>'
-            '</div>' % (info("Length of every read, on a log scale. Off-target reads are mostly short because adaptive sampling ejected them after reading their start. On-target reads should be long; a second, short peak on target points to short DNA fragments in the library."), readlen_svg(h),
+            '</div>' % (info("Length of every read, on a log scale; the second curve is the reads that overlap the genes of the gene table." if WGS else
+                             "Length of every read, on a log scale. Off-target reads are mostly short because adaptive sampling ejected them after reading their start. On-target reads should be long; a second, short peak on target points to short DNA fragments in the library."), readlen_svg(h),
                        info("Share of reads whose average basecall quality is at or above each Phred score. Q20 means about 1 error in 100 bases."), quality_svg(qc),
                        info("Splits every coding base (\u00b120 bp) by its read depth, so you can see where a variant could be called and where a negative result is not reliable."), callable_html(gc)))
     enr_html = ('<div class="enr-i" data-tip="Reads overlapping a target region, as a share of all reads."><span class="enr-v">%.2f%%</span><span class="enr-l">of reads on target</span></div>'
                 '<div class="enr-i" data-tip="Bases in on-target reads as a share of all sequenced bases. Higher than the read share because on-target reads are longer."><span class="enr-v">%.2f%%</span><span class="enr-l">of sequenced bases on target</span></div>'
                 '<div class="enr-i" data-tip="Mean depth over the target regions compared with the rest of the genome."><span class="enr-v">%.1f×</span><span class="enr-l">depth on target vs %.1f× genome-wide</span></div>'
                 % (100.0 * on_reads / reads, 100.0 * float(perf["Total_yield_Gb"][1]) / yld, on_mean, bg))
+    if WGS:
+        enr_html = ""
     st = lambda title, body: "<div class='sec-title first'>%s</div>%s" % (title, body)
     row4 = ('<div class="grid2">'
             '<div class="card"><h2>Run and software%s</h2>%s<div style="height:14px"></div>%s</div>'
             '<div class="card"><h2>Sequencing performance%s</h2>%s<div class="enr">%s</div></div>'
             '</div>' % (info("How the sample was sequenced and which tool versions and models produced these results."), summ_html, software_html(sample_dir, s) or ser(secs.get("Analysis Software", [])),
-                       info("Read statistics for the whole dataset and for reads on the target regions."), ser(secs.get("Sequencing Performance", [])), enr_html))
+                       info("Read statistics for the whole dataset and for reads in the genes of the gene table." if WGS else "Read statistics for the whole dataset and for reads on the target regions."), ser(secs.get("Sequencing Performance", [])), enr_html))
     names = {g[0] for g in genes}
     rows = db_rows()
     cl = os.path.join(sample_dir, "interpretation", "classify", "classify.log")
@@ -519,8 +565,9 @@ def main(report, sample_dir, rl, out, research="research=on", *resources):
     lim = ["<b>Research use only.</b> SignalScope is a research pipeline, not an accredited diagnostic test. "
            "A result needs confirmation in an accredited laboratory before any clinical use."]
     if on_mean < 30:
-        lim.append("<b>Depth below target.</b> Mean depth on target is %.1f×, below the recommended 30×. "
-                   "A negative result is less reliable, above all for heterozygous variants." % on_mean)
+        lim.append("<b>Depth below target.</b> Mean depth %s is %.1f×, below the recommended 30×. "
+                   "A negative result is less reliable, above all for heterozygous variants."
+                   % ("in the gene-table genes" if WGS else "on target", on_mean))
     if GAPN[0]:
         lim.append("<b>Regions not assessable.</b> %d coding exon intervals (±20 bp) have bases with fewer than 8 reads, "
                    "%s coding bp in %d genes (listed under Callable coding sequence and Coverage of coding exons). "
@@ -532,7 +579,8 @@ def main(report, sample_dir, rl, out, research="research=on", *resources):
     lim.append("<b>Check in IGV:</b> 1 to 2 bp indels in runs of 5 or more identical bases (a known nanopore error; "
                "kept only when both callers report them) and variants in genes with near-identical copies"
                + (" (for example PKD1 exons 1 to 33)" if "PKD1" in names else "")
-               + ", where reads shorter than the duplicated segment (on-target read N50 %.1f kb) can map with low confidence." % (n50_on / 1000))
+               + ", where reads shorter than the duplicated segment (%s %.1f kb) can map with low confidence."
+               % ("read N50 in gene regions" if WGS else "on-target read N50", n50_on / 1000))
     lim.append("<b>Non-coding variants</b> are prioritised only with a SpliceAI score of 0.2 or more or a ClinVar "
                "pathogenic / likely pathogenic record; other UTR, promoter and deep-intronic variants are called but not prioritised.")
     lim.append("<b>Phase is read-based:</b> it shows whether two variants lie on the same or on different copies within "
@@ -540,7 +588,8 @@ def main(report, sample_dir, rl, out, research="research=on", *resources):
     lim.append("<b>Tiers support review; they are not ACMG/AMP classes</b>, and structural variants are not given a "
                "copy-number classification. The final classification is made by the curator (see Prioritisation methods).")
     if SHOW_RESEARCH:
-        lim.append("<b>Research track.</b> The last section lists variants in genes outside the requested panel. "
+        lim.append(("<b>Research track.</b> The last section lists variants in genes outside the gene table (in the flanks of its genes). " if WGS else
+                    "<b>Research track.</b> The last section lists variants in genes outside the requested panel. ") +
                    "They are for research only, need verification, and should be reported only with consent "
                    "for findings outside the panel.")
     else:
@@ -584,6 +633,10 @@ def main(report, sample_dir, rl, out, research="research=on", *resources):
                     e.text = SV_HEAD[lab]
     html = etree.tostring(t, encoding="unicode", method="html")
     html = html.replace("(1 variants)", "(1 variant)").replace("Sniffles2 and CuteSV", "Sniffles2 and cuteSV")
+    if WGS:
+        # whole-genome run: the decision tree looks at the genes of the gene table, there is no panel
+        for a_, b_ in WGS_WORDS:
+            html = html.replace(a_, b_)
     html = html.replace("</style>", CSS + "</style>", 1)
     html = html.replace("</body>", JS + "</body>", 1)
     open(out, "w").write("<!DOCTYPE html>\n" + html)

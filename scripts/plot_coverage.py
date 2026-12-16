@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-plot_coverage.py — SignalScope v3 adaptive coverage plot.
+plot_coverage.py: SignalScope v3 adaptive coverage plot.
 
 Panel-size-aware rendering:
   - <=50 genes:  vertical bar chart
@@ -274,13 +274,13 @@ def plot_summary_donut(genes, depths, flags, outfile, sample):
         ax2.set_title(f"Genes below 20x ({len(low_genes)})", fontsize=12,
                       fontweight="bold", color=COL_TITLE, pad=5)
 
-        # Build table data — 2 columns only (Gene, Depth), depth cells coloured
+        # Build table data: 2 columns only (Gene, Depth), depth cells coloured
         cell_text = []
         cell_colours = []
         # Adaptive: if >30 genes below threshold, show only plot (no table)
         # Table is only shown when the list is readable (<=30 genes)
         if len(low_genes) > 30:
-            # Too many to table — show summary text instead
+            # Too many to table: show summary text instead
             n_below_10 = sum(1 for _, d in low_genes if d < 10)
             n_10_20 = len(low_genes) - n_below_10
             summary = (f"{len(low_genes)} genes below 20x\n\n"
@@ -318,7 +318,7 @@ def plot_summary_donut(genes, depths, flags, outfile, sample):
             table[0, j].set_facecolor("#1a4b7a")
             table[0, j].set_text_props(color="white", fontweight="bold", fontsize=10)
             table[0, j].set_height(0.06)
-        # Style data rows — alternating backgrounds like report HTML tables
+        # Style data rows: alternating backgrounds like report HTML tables
         for i in range(1, len(cell_text) + 1):
             for j in range(2):
                 if i % 2 == 0:
@@ -356,7 +356,7 @@ def plot_summary_donut(genes, depths, flags, outfile, sample):
 
 
 # =============================================================================
-# MAIN — auto-selects plot mode based on gene count
+# MAIN: auto-selects plot mode based on gene count
 # =============================================================================
 
 def main():

@@ -44,6 +44,8 @@ DECISION TREE (each stage is cheap and runs before the next; counts go to funnel
                   'phase unknown' flag otherwise; cis pairs excluded);
                   X-linked recessive in males: hemizygous counts as homozygous
                   single het primary in a recessive gene -> CARRIER list
+                  homozygous / hemizygous call with allele fraction < --hom_min_af (0.8):
+                  review flag 'hom_call_but_allele_fraction' (tier unchanged)
                   supporting evidence only -> moi_fit 'supporting_evidence_only'
                   AD/AR genes: a null variant alone fits the dominant model only with
                   ClinGen HI 3 (otherwise carrier / recessive models), except the cited
@@ -205,6 +207,9 @@ def build_parser():
     p.add_argument("--homopolymer_max_indel", type=int, default=2,
                    help="guard only 1..N bp indels made of the run's own base (the ONT error mode)")
     p.add_argument("--gnomad_threads", type=int, default=8, help="parallel gnomAD queries")
+    p.add_argument("--hom_min_af", type=float, default=0.8,
+                   help="homozygous / hemizygous call with an allele fraction below this gets a review flag "
+                        "(genotype not supported by the reads); the tier is not changed")
     p.add_argument("--vcep_specs", default=os.path.join(HERE, "..", "assets", "vcep_specs.tsv"),
                    help="VCEP gene specifications (BA1/BS1 FAF thresholds, PP3 cap); only rows "
                         "with verified=yes are applied")
@@ -249,6 +254,12 @@ def load_gene_table(path, min_conf):
             if header is None:
                 header = cols
                 continue
+            if len(cols) > len(header):
+                # a tab inside a text field shifts every later column (e.g. the aliases and
+                # lof_not_mechanism columns): stop rather than read the wrong values
+                sys.exit("[FATAL] gene table %s: the row of %s has %d columns, the header %d (a tab inside a "
+                         "field?). Rebuild the table, e.g. scripts/panelapp_fetch.py --from_snapshot <panel JSON>"
+                         % (path, cols[0], len(cols), len(header)))
             r = dict(zip(header, cols + [""] * (len(header) - len(cols))))
             if rank.get(r.get("confidence", "green"), 3) < rank[min_conf]:
                 continue
@@ -1448,8 +1459,16 @@ def main():
             if on_x and a.sex == "male" and z == "hom":
                 z = "hemi"
             rec["zygosity"] = z
+            flags_ = []
             if z == "hom" and rec.get("gnomad_nhomalt") == 0:
-                rec["hom_flag"] = "hom_not_seen_in_gnomAD(check_artefact_or_consanguinity)"
+                flags_.append("hom_not_seen_in_gnomAD(check_artefact_or_consanguinity)")
+            vaf = _num(rec.get("best_geno", {}).get("af"))
+            if z in ("hom", "hemi") and 0 <= vaf < a.hom_min_af:
+                # a homozygous call carried by too few reads: often a caller error at a
+                # homopolymer or a mapping artefact (flag only, the tier is unchanged)
+                flags_.append("hom_call_but_allele_fraction_%.2f(check_IGV)" % vaf)
+            if flags_:
+                rec["hom_flag"] = "|".join(flags_)
         prim_recs = [x for x in recs if x["primary"]]
         dominant_ok, recessive_ok = vc.moi_models(moi)     # whole-token parsing (XLR is not dominant)
         override_note = dom_override.get(gene, "")

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-coverage_build_tables.py — SignalScope
+coverage_build_tables.py: SignalScope
 
 Reads the mosdepth regions BED.gz (one row per gene, mean depth pre-computed)
 and the gene intervals TSV (canonical gene list), then writes two TSVs:
 
-  {sample}.coverage_by_gene.tsv  — all genes with depth (intermediate)
-  {sample}.coverage.final.tsv    — same content, used by R plot
+  {sample}.coverage_by_gene.tsv : all genes with depth (intermediate)
+  {sample}.coverage.final.tsv   : same content, used by R plot
 
 Mosdepth BED format (no header):
     chrom  start  end  gene  mean_depth
@@ -18,7 +18,7 @@ Gene intervals TSV format (no header):
 
 The canonical gene list comes from gene_intervals_ref.
 Any gene in the canonical list but missing from mosdepth output gets depth=0.0
-and a warning — this should never happen in a correctly run pipeline.
+and a warning: this should never happen in a correctly run pipeline.
 
 Semicolon-joined genes (e.g. COL4A3;COL4A4) in the BED are split and each
 gene gets the same depth value (depth is NOT divided).
@@ -92,7 +92,7 @@ def load_mosdepth_depths(path):
                 depth = float(parts[4])
             except ValueError:
                 continue
-            # Split semicolon-joined genes — each gets same depth, no division
+            # Split semicolon-joined genes: each gets same depth, no division
             for gene in name.split(";"):
                 gene = gene.strip()
                 if gene:
@@ -121,7 +121,7 @@ def main():
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out_by_gene)), exist_ok=True)
 
-    # Write both outputs — same content, canonical gene order
+    # Write both outputs: same content, canonical gene order
     for outpath in (args.out_by_gene, args.out_final):
         with open(outpath, "w") as fh:
             fh.write("gene\tmean_depth\n")

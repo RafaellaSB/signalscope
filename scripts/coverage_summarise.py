@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-coverage_summarise.py — SignalScope
+coverage_summarise.py: SignalScope
 
 Reads coverage.final.tsv and writes:
-  {sample}.coverage_summary.tsv  — summary metrics (mean, median, counts)
-  {sample}.genes_below_10x.tsv   — genes with mean depth < 10x
-  {sample}.genes_below_20x.tsv   — genes with mean depth < 20x
+  {sample}.coverage_summary.tsv : summary metrics (mean, median, counts)
+  {sample}.genes_below_10x.tsv  : genes with mean depth < 10x
+  {sample}.genes_below_20x.tsv  : genes with mean depth < 20x
 
 Input format (from coverage_build_tables.py):
     gene    mean_depth

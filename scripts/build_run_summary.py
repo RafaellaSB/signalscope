@@ -217,7 +217,7 @@ def main():
         except SystemExit:
             duration_h = "NA"
     else:
-        print("  [info] No real sequencing_summary — duration reported as NA.", file=sys.stderr)
+        print("  [info] No real sequencing_summary: duration reported as NA.", file=sys.stderr)
 
     write_summary(args.out_summary, n_reads, yield_gb, duration_h, nano)
     write_display(args.out_display, n_reads, yield_gb, duration_h, nano)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-plot_qc_thresholds.py — SignalScope v3 basecall quality threshold plot.
+plot_qc_thresholds.py: SignalScope v3 basecall quality threshold plot.
 
 Replaces plot_qc_quality_thresholds.R with matching visual style.
 

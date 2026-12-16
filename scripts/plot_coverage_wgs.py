@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-plot_coverage_wgs.py — SignalScope WGS per-chromosome coverage barplot.
+plot_coverage_wgs.py: SignalScope WGS per-chromosome coverage barplot.
 
 Reads mosdepth summary.txt and produces a horizontal bar chart of mean depth
 per chromosome (1-22, X, Y, MT), colour-coded by depth tier. Matches the

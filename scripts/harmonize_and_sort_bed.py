@@ -124,7 +124,7 @@ def main():
     if not rows:
         sys.exit(
             f"[FATAL] harmonisation produced an EMPTY BED (input had {n_in} intervals). "
-            f"Refusing to continue — an empty BED would make variant callers return nothing. "
+            f"Refusing to continue: an empty BED would make variant callers return nothing. "
             f"Check BED/reference contig naming."
         )
 

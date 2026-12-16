@@ -23,6 +23,7 @@ moi (short): AD, AR, AD/AR, XLD, XLR, MT, unknown  (mapped from PanelApp wording
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -97,6 +98,9 @@ def main():
     ap.add_argument("--out", default="", help="gene table TSV to write")
     ap.add_argument("--snapshot_dir", default="", help="where to save raw panel JSON (default: next to --out)")
     ap.add_argument("--compare_bed", default="", help="BED with gene names in column 4 to compare against")
+    ap.add_argument("--from_snapshot", action="append", default=[],
+                    help="build the table from a saved panel JSON (written by an earlier run) instead of "
+                         "fetching; repeatable. The same panel version gives the same table")
     a = ap.parse_args()
     base = SOURCES[a.source]
 
@@ -114,8 +118,8 @@ def main():
         if not a.panel:
             return
 
-    if not a.panel:
-        sys.exit("give --panel ID (one or more), or --list / --search")
+    if not a.panel and not a.from_snapshot:
+        sys.exit("give --panel ID (one or more), --from_snapshot FILE, or --list / --search")
 
     min_rank = CONF_RANK[a.min_confidence]
     genes = {}
@@ -123,12 +127,21 @@ def main():
     snap_dir = a.snapshot_dir or (os.path.dirname(os.path.abspath(a.out)) if a.out else ".")
     os.makedirs(snap_dir, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    for pid in a.panel:
-        p = fetch_panel(base, pid)
+    sources = [("snapshot", f) for f in a.from_snapshot] + [("fetch", pid) for pid in a.panel]
+    for kind, what in sources:
+        if kind == "snapshot":
+            with open(what) as fh:
+                p = json.load(fh)
+            snap = what
+            m_ = re.search(r"_(\d{4}-\d{2}-\d{2})\.json$", what)
+            if m_:
+                stamp = m_.group(1)          # the date the snapshot was fetched
+        else:
+            p = fetch_panel(base, what)
+            snap = os.path.join(snap_dir, "panelapp_%s_%s_v%s_%s.json" % (a.source, p["id"], p["version"], stamp))
+            with open(snap, "w") as fh:
+                json.dump(p, fh)
         meta.append((p["id"], p["name"], p["version"]))
-        snap = os.path.join(snap_dir, "panelapp_%s_%s_v%s_%s.json" % (a.source, p["id"], p["version"], stamp))
-        with open(snap, "w") as fh:
-            json.dump(p, fh)
         n_kept = 0
         for g in p.get("genes", []):
             sym = (g.get("gene_data") or {}).get("gene_symbol") or g.get("entity_name")
@@ -157,7 +170,8 @@ def main():
                 rec["phenotypes"].add(ph.strip())
         print("  panel %s '%s' v%s: %d gene entries >= %s (duplicates across child panels merged later; snapshot %s)"
               % (p["id"], p["name"], p["version"], n_kept, a.min_confidence, snap), file=sys.stderr)
-        time.sleep(0.3)
+        if kind == "fetch":
+            time.sleep(0.3)
 
     rows = []
     for sym in sorted(genes):
@@ -178,7 +192,9 @@ def main():
                 a.source, stamp, ",".join("%s:%s(v%s)" % m for m in meta), a.min_confidence))
             fh.write("\t".join(cols) + "\n")
             for r in rows:
-                fh.write("\t".join(str(x) for x in r) + "\n")
+                # PanelApp text fields (phenotypes, mode of pathogenicity) can contain tabs or line
+                # breaks; written as they are they would shift every later column of the row
+                fh.write("\t".join(re.sub(r"[\t\r\n]+", " ", str(x)).strip() for x in r) + "\n")
         print("  wrote %s (%d genes)" % (a.out, len(rows)), file=sys.stderr)
     from collections import Counter
     print("  inheritance: %s" % dict(Counter(r[3] for r in rows)), file=sys.stderr)

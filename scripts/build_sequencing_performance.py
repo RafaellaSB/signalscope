@@ -196,7 +196,7 @@ def main():
         ("Mean_read_quality",  w_quality, t_quality),
     ]
     if duration is not None:
-        rows.append(("Sequencing_duration_hours", duration, "—"))
+        rows.append(("Sequencing_duration_hours", duration, "-"))
 
     os.makedirs(os.path.dirname(args.out_tsv), exist_ok=True)
     with open(args.out_tsv, "w") as fh:

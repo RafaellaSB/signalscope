@@ -55,9 +55,12 @@ Python 3.8, standard library only.
 import argparse
 import csv
 import re
+import os
 import sys
 
-VERSION = "1.10.2"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from signalscope_version import VERSION  # noqa: E402
 
 DOMINANT = {"AD", "XLD", "XL", "IMPRINTED"}
 RECESSIVE = {"AR", "XLR", "XL"}
